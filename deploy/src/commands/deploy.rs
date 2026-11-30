@@ -53,7 +53,7 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     log::info!("Deploying site: {}", name);
     let free_account = site.free_account.unwrap_or_default();
     let local = trees::local_tree(&site.path, free_account)?;
-    let client = site.build_client()?;
+    let client = site.build_client(params.api_url.as_deref())?;
     let list = client.list()?;
     let remote = trees::remote_tree(&list)?;
     for action in Action::make_strategy(local, remote) {

@@ -24,7 +24,7 @@ use bytesize::ByteSize;
 pub fn list(params: &Params) -> Result<()> {
     for (name, site) in params.sites()? {
         println!("Listing site {}", name);
-        let client = site.build_client()?;
+        let client = site.build_client(params.api_url.as_deref())?;
         let list = client.list().or_else(|e| {
             if params.ignore_errors {
                 log::error!("{}", e);

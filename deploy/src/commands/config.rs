@@ -28,7 +28,7 @@ use url::Url;
 pub fn config(params: &Params) -> Result<()> {
     eprintln!("Configuring sites interactively.");
 
-    let (name, site) = login()?;
+    let (name, site) = login(params.api_url.as_deref())?;
     let (name, site) = other_options(name, site)?;
 
     save_site(params.config_file(), name, site)?;
@@ -37,7 +37,7 @@ pub fn config(params: &Params) -> Result<()> {
 }
 
 /// Prompt the user for the login credentials, log in and build a preliminary [`Site`] object.
-fn login() -> Result<(String, Site)> {
+fn login(api_url: Option<&str>) -> Result<(String, Site)> {
     let mut username = String::new();
     let mut proxy = String::new();
     loop {
@@ -63,6 +63,7 @@ fn login() -> Result<(String, Site)> {
             username.clone(),
             password,
             (!proxy.is_empty()).then(|| proxy.clone()),
+            api_url,
         ) {
             break Ok((name, site));
         }
@@ -122,16 +123,21 @@ fn save_site(config_file: impl Into<PathBuf>, name: String, site: Site) -> Resul
 }
 
 /// Build a [`Site`] object for the login function.
-fn build_site(username: String, password: String, proxy: Option<String>) -> Result<(String, Site)> {
+fn build_site(
+    username: String,
+    password: String,
+    proxy: Option<String>,
+    api_url: Option<&str>,
+) -> Result<(String, Site)> {
     let mut site = Site {
         auth: Auth::Credentials(username, password),
         path: "/".to_owned(),
         free_account: None,
         proxy: proxy.clone(),
     };
-    let client = site.build_client()?;
+    let client = site.build_client(api_url)?;
     site.auth = Auth::ApiKey(client.key()?);
-    let client = site.build_client()?;
+    let client = site.build_client(api_url)?;
     let name = client.info()?.sitename;
     Ok((name, site))
 }

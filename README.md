@@ -41,6 +41,11 @@ and is not endorsed by Neocities.
 
 * `-i`, `--ignore-errors`: Ignore errors and continue.
 
+* `--api-url <URL>`: Base URL of the Neocities API. (Defaults to `https://neocities.org/api`.)
+  Useful for testing against a mock or staging server. Must be an `https://` URL; plain
+  `http://` is only accepted for `127.0.0.1`, `::1` or `localhost`, so your credentials are
+  never sent unencrypted over the network.
+
 * `-v`, `--verbose`: More verbosity.
 
 * `-q`, `--quiet`: Less verbosity.

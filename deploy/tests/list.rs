@@ -16,17 +16,13 @@
 ////////       You should have received a copy of the GNU General Public License           ////////
 ////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
 
-use assert_cmd::Command;
 use indoc::indoc;
 use mockito::Server;
 use predicates::str::{contains, starts_with};
-use serial_test::serial;
-use std::env;
 
 mod common;
 
 #[test]
-#[serial]
 fn test_list() {
     let mut server = Server::new();
 
@@ -65,15 +61,15 @@ fn test_list() {
         }"#})
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
+    let mut cmd = common::command();
     let config = common::config_file("username:password", "/path/to/lorem");
 
-    cmd.arg("-v").arg("list").arg("--config").arg(config.path());
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("-v")
+        .arg("list")
+        .arg("--config")
+        .arg(config.path());
     cmd.assert()
         .success()
         .stdout(starts_with("Listing site lorem.com"))
@@ -86,7 +82,6 @@ fn test_list() {
 }
 
 #[test]
-#[serial]
 fn test_list_api_error_propagates() {
     let mut server = Server::new();
     let mock = server
@@ -100,22 +95,20 @@ fn test_list_api_error_propagates() {
         }"#})
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
+    let mut cmd = common::command();
     let config = common::config_file("username:password", "/path/to/lorem");
 
-    cmd.arg("list").arg("--config").arg(config.path());
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("list")
+        .arg("--config")
+        .arg(config.path());
     cmd.assert().failure().stderr(contains("bad credentials"));
 
     mock.assert();
 }
 
 #[test]
-#[serial]
 fn test_list_ignore_errors_succeeds() {
     let mut server = Server::new();
     let mock = server
@@ -129,15 +122,12 @@ fn test_list_ignore_errors_succeeds() {
         }"#})
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
+    let mut cmd = common::command();
     let config = common::config_file("username:password", "/path/to/lorem");
 
-    cmd.arg("--ignore-errors")
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("--ignore-errors")
         .arg("list")
         .arg("--config")
         .arg(config.path());
@@ -147,7 +137,6 @@ fn test_list_ignore_errors_succeeds() {
 }
 
 #[test]
-#[serial]
 fn test_list_multi_site() {
     let mut server = Server::new();
     let mock = server
@@ -167,21 +156,51 @@ fn test_list_multi_site() {
         .expect(2)
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
+    let mut cmd = common::command();
     let p1 = std::path::Path::new("/path/to/a");
     let p2 = std::path::Path::new("/path/to/b");
     let config = common::config_file_multi(&[("alpha.com", "k1", p1), ("beta.com", "k2", p2)]);
 
-    cmd.arg("list").arg("--config").arg(config.path());
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("list")
+        .arg("--config")
+        .arg(config.path());
     cmd.assert()
         .success()
         .stdout(contains("Listing site alpha.com"))
         .stdout(contains("Listing site beta.com"));
 
     mock.assert();
+}
+
+#[test]
+fn test_list_rejects_plain_http_api_url_off_loopback() {
+    // Rejected while parsing arguments, before any request is made; --ignore-errors can't
+    // bypass it.
+    let config = common::config_file("apikey", "/path/to/lorem");
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg("http://neocities.invalid/api")
+        .arg("--ignore-errors")
+        .arg("list")
+        .arg("--config")
+        .arg(config.path());
+    cmd.assert().failure().stdout("").stderr(contains(
+        "invalid value 'http://neocities.invalid/api' for '--api-url <URL>'",
+    ));
+}
+
+#[test]
+fn test_list_rejects_invalid_api_url() {
+    let config = common::config_file("apikey", "/path/to/lorem");
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg("ftp://example.com")
+        .arg("list")
+        .arg("--config")
+        .arg(config.path());
+    cmd.assert().failure().stderr(contains(
+        "invalid value 'ftp://example.com' for '--api-url <URL>'",
+    ));
 }

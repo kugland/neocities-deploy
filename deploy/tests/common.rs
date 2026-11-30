@@ -18,8 +18,19 @@
 
 #![allow(dead_code)]
 
+use assert_cmd::Command;
 use std::{io::Write, path::Path};
 use tempfile::NamedTempFile;
+
+/// Command running the `neocities-deploy` binary with a controlled environment.
+///
+/// `RUST_LOG` is removed so the binary uses its own default log filter regardless of what the
+/// test runner inherited (e.g. Nix exports `RUST_LOG=""`, which would silence `-v` output).
+pub fn command() -> Command {
+    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("neocities-deploy");
+    cmd.env_remove("RUST_LOG");
+    cmd
+}
 
 /// Build a single-site config file. Kept for backward compatibility with existing tests.
 pub fn config_file(auth: &str, path: impl AsRef<Path>) -> NamedTempFile {

@@ -16,17 +16,14 @@
 ////////       You should have received a copy of the GNU General Public License           ////////
 ////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
 
-use assert_cmd::Command;
 use indoc::indoc;
 use mockito::Server;
 use predicates::str::{contains, starts_with};
-use serial_test::serial;
-use std::{collections::HashMap, env};
+use std::collections::HashMap;
 
 mod common;
 
 #[test]
-#[serial]
 fn test_key() {
     let mut server = Server::new();
 
@@ -40,15 +37,15 @@ fn test_key() {
         .with_body(r#"{ "result": "success", "api_key": "c6275ca833ac06c83926ccb00dff4c82" }"#)
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
+    let mut cmd = common::command();
     let config = common::config_file("username:password", "/path/to/lorem");
 
-    cmd.arg("-v").arg("key").arg("--config").arg(config.path());
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("-v")
+        .arg("key")
+        .arg("--config")
+        .arg(config.path());
     cmd.assert()
         .success()
         .stdout(starts_with("Getting API key for site lorem.com\n"))
@@ -68,7 +65,6 @@ fn test_key() {
 }
 
 #[test]
-#[serial]
 fn test_key_error() {
     let mut server = Server::new();
 
@@ -86,15 +82,15 @@ fn test_key_error() {
         }"#})
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
+    let mut cmd = common::command();
     let config = common::config_file("username:password", "/path/to/lorem");
 
-    cmd.arg("-v").arg("key").arg("--config").arg(config.path());
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("-v")
+        .arg("key")
+        .arg("--config")
+        .arg(config.path());
     cmd.assert()
         .failure()
         .stdout(starts_with("Getting API key for site lorem.com\n"))
@@ -113,7 +109,6 @@ fn test_key_error() {
 }
 
 #[test]
-#[serial]
 fn test_key_ignore_errors() {
     let mut server = Server::new();
 
@@ -128,15 +123,12 @@ fn test_key_ignore_errors() {
         }"#})
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
+    let mut cmd = common::command();
     let config = common::config_file("username:password", "/path/to/lorem");
 
-    cmd.arg("--ignore-errors")
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("--ignore-errors")
         .arg("key")
         .arg("--config")
         .arg(config.path());
@@ -151,10 +143,9 @@ fn test_key_ignore_errors() {
 }
 
 #[test]
-#[serial]
 fn test_key_no_credentials_to_convert() {
     // Site already has an API key — nothing to do.
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
+    let mut cmd = common::command();
     let config = common::config_file("alreadyanapikey", "/path/to/lorem");
 
     cmd.arg("key").arg("--config").arg(config.path());

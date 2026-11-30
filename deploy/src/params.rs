@@ -28,6 +28,7 @@ use neocities_client::{
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
+use url::{Host, Url};
 
 #[derive(Debug, Parser)]
 #[command(version, about, author, long_about = None)]
@@ -41,6 +42,9 @@ pub struct Params {
     /// Ignore errors and continue.
     #[clap(short, long, global = true)]
     pub ignore_errors: bool,
+    /// Neocities API base URL. [default: https://neocities.org/api]
+    #[clap(long, global = true, value_name = "URL", value_parser = parse_api_url)]
+    pub api_url: Option<String>,
     /// More verbosity.
     #[clap(short, long, global = true, action = Count)]
     verbose: Option<u8>,
@@ -194,7 +198,9 @@ impl Config {
 
 impl Site {
     /// Build a [`Client`] from the site configuration.
-    pub fn build_client(&self) -> Result<Client> {
+    ///
+    /// `api_url` overrides the default Neocities API base URL.
+    pub fn build_client(&self, api_url: Option<&str>) -> Result<Client> {
         let auth = self.auth.clone();
         let agent = {
             let mut builder = Agent::config_builder().http_status_as_error(false);
@@ -203,19 +209,44 @@ impl Site {
             }
             builder.build().into()
         };
-        let client = {
-            let mut client_builder = Client::builder();
-            // Only debug builds honor this override, so a release binary can never have its
-            // requests (and credentials) silently redirected by an ambient env var. Debug builds
-            // are what `cargo test` runs, which is the only place this is used, to point the
-            // client at a mock server.
-            #[cfg(debug_assertions)]
-            if let Ok(mockito_address) = std::env::var("NEOCITIES_DEPLOY_API_URL") {
-                client_builder.base_url(mockito_address);
-            }
-            client_builder.ureq_agent(agent).auth(auth).build()?
-        };
-        Ok(client)
+        let mut client_builder = Client::builder();
+        if let Some(api_url) = api_url {
+            client_builder.base_url(api_url.to_owned());
+        }
+        Ok(client_builder.ureq_agent(agent).auth(auth).build()?)
+    }
+}
+
+/// Parse the `--api-url` value: an `https` URL, or an `http` URL on a loopback host (so
+/// credentials never cross the network unencrypted). Trailing slashes are removed, since the
+/// client appends `/<endpoint>` itself.
+fn parse_api_url(url: &str) -> Result<String, String> {
+    let parsed = Url::parse(url).map_err(|e| e.to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
+        return Err("expected an http:// or https:// URL".to_owned());
+    }
+    if parsed.scheme() == "http" && !is_loopback_url(url) {
+        return Err(
+            "plain http:// is only allowed for 127.0.0.1, ::1 or localhost; use https://"
+                .to_owned(),
+        );
+    }
+    Ok(url.trim_end_matches('/').to_owned())
+}
+
+/// Whether `url` is an `http(s)` URL whose host is a loopback address or `localhost`.
+fn is_loopback_url(url: &str) -> bool {
+    let Ok(url) = Url::parse(url) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    match url.host() {
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        None => false,
     }
 }
 
@@ -274,21 +305,118 @@ mod tests {
 
     #[test]
     fn build_client_without_proxy_succeeds() {
-        assert!(make_site(None).build_client().is_ok());
+        assert!(make_site(None).build_client(None).is_ok());
     }
 
     #[test]
     fn build_client_with_valid_proxy_succeeds() {
         assert!(
             make_site(Some("http://localhost:8080"))
-                .build_client()
+                .build_client(None)
                 .is_ok()
         );
     }
 
     #[test]
     fn build_client_with_invalid_proxy_errors() {
-        assert!(make_site(Some("not a valid proxy")).build_client().is_err());
+        assert!(
+            make_site(Some("not a valid proxy"))
+                .build_client(None)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn loopback_urls_are_accepted_as_api_url() {
+        for url in [
+            "http://127.0.0.1:41234", // what mockito's Server::url() returns
+            "http://127.1.2.3/api",
+            "http://[::1]:8080",
+            "http://localhost:8080",
+            "https://LOCALHOST/api",
+        ] {
+            assert!(is_loopback_url(url), "{url} should be accepted");
+        }
+    }
+
+    #[test]
+    fn non_loopback_urls_are_rejected_as_api_url() {
+        for url in [
+            "https://neocities.org/api",
+            "http://evil.example.com",
+            "http://10.0.0.1",
+            "http://[2001:db8::1]",
+            "http://0.0.0.0:8080",
+            "http://localhost.evil.example.com",
+            "http://127.0.0.1.evil.example.com",
+            "http://127.0.0.1@evil.example.com", // userinfo, real host is evil.example.com
+            "127.0.0.1:8080",                    // no scheme
+            "file:///etc/passwd",
+            "not a url",
+            "",
+        ] {
+            assert!(!is_loopback_url(url), "{url} should be rejected");
+        }
+    }
+
+    #[test]
+    fn api_url_flag_accepts_https_urls() {
+        for url in [
+            "https://neocities.org/api",
+            "https://staging.example.com/api",
+            "https://10.0.0.1:8443",
+        ] {
+            assert_eq!(parse_api_url(url).as_deref(), Ok(url));
+        }
+    }
+
+    #[test]
+    fn api_url_flag_trims_trailing_slashes() {
+        assert_eq!(
+            parse_api_url("https://neocities.org/api/").as_deref(),
+            Ok("https://neocities.org/api")
+        );
+        assert_eq!(
+            parse_api_url("http://127.0.0.1:41234/").as_deref(),
+            Ok("http://127.0.0.1:41234")
+        );
+    }
+
+    #[test]
+    fn api_url_flag_rejects_non_http_urls() {
+        for url in [
+            "not a url",
+            "",
+            "127.0.0.1:8080",
+            "ftp://example.com",
+            "file:///etc/passwd",
+        ] {
+            assert!(parse_api_url(url).is_err(), "{url} should be rejected");
+        }
+    }
+
+    #[test]
+    fn api_url_flag_accepts_plain_http_only_on_loopback() {
+        for url in [
+            "http://127.0.0.1:41234",
+            "http://[::1]:8080",
+            "http://localhost:8080",
+        ] {
+            assert_eq!(parse_api_url(url).as_deref(), Ok(url));
+        }
+    }
+
+    #[test]
+    fn api_url_flag_rejects_plain_http_off_loopback() {
+        for url in [
+            "http://example.com/api",
+            "http://10.0.0.1",
+            "HTTP://example.com",
+            "http://localhost.evil.example.com",
+        ] {
+            let err = parse_api_url(url).unwrap_err();
+            assert!(err.contains("https://"), "{url}: unexpected error {err:?}");
+        }
     }
 
     #[test]
@@ -331,6 +459,7 @@ mod tests {
             config: None,
             sites: vec![],
             ignore_errors: false,
+            api_url: None,
             verbose,
             quiet,
             command: Command::List,
@@ -414,6 +543,7 @@ mod tests {
             config: Some(f.path().to_path_buf()),
             sites: vec![],
             ignore_errors: false,
+            api_url: None,
             verbose: None,
             quiet: None,
             command: Command::List,
@@ -430,6 +560,7 @@ mod tests {
             config: Some(f.path().to_path_buf()),
             sites: vec!["ipsum.com".to_owned()],
             ignore_errors: false,
+            api_url: None,
             verbose: None,
             quiet: None,
             command: Command::List,
@@ -446,6 +577,7 @@ mod tests {
             config: Some(f.path().to_path_buf()),
             sites: vec!["nope.com".to_owned()],
             ignore_errors: false,
+            api_url: None,
             verbose: None,
             quiet: None,
             command: Command::List,
@@ -460,6 +592,7 @@ mod tests {
             config: Some(PathBuf::from("/nonexistent/config/xyz.toml")),
             sites: vec![],
             ignore_errors: false,
+            api_url: None,
             verbose: None,
             quiet: None,
             command: Command::List,

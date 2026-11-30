@@ -12,7 +12,8 @@ in {
         inherit version;
         cargoLock.lockFile = ../Cargo.lock;
         src = pkgs.lib.cleanSource ../.;
-        doCheck = false; # Checks are impure due to reliance on network access
+        # mockito binds 127.0.0.1; the Darwin sandbox blocks loopback by default.
+        __darwinAllowLocalNetworking = true;
         meta = with pkgs.lib; {
           description = "A command-line tool for deploying your Neocities site";
           homepage = "https://github.com/kugland/neocities-deploy";

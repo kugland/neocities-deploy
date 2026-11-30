@@ -35,7 +35,7 @@ pub fn key(params: &Params) -> Result<()> {
     let mut config = params.config()?;
     for (name, site) in sites {
         println!("Getting API key for site {}", name);
-        let client = site.build_client()?;
+        let client = site.build_client(params.api_url.as_deref())?;
         let key = match client.key() {
             Ok(key) => Ok(key),
             Err(e) => {

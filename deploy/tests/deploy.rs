@@ -16,11 +16,9 @@
 ////////       You should have received a copy of the GNU General Public License           ////////
 ////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
 
-use assert_cmd::Command;
 use mockito::{Matcher, Server};
-use serial_test::serial;
 use sha1::{Digest, Sha1};
-use std::{env, fs};
+use std::fs;
 
 mod common;
 
@@ -29,7 +27,6 @@ fn sha1_hex(s: &[u8]) -> String {
 }
 
 #[test]
-#[serial]
 fn test_deploy_uploads_and_deletes() {
     // ----- local tree -----
     let local = tempfile::tempdir().unwrap();
@@ -99,15 +96,12 @@ fn test_deploy_uploads_and_deletes() {
         .expect(1)
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
     let config = common::config_file("apikeyvalue", local.path());
 
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
-    cmd.arg("-v")
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("-v")
         .arg("deploy")
         .arg("--config")
         .arg(config.path());
@@ -120,7 +114,6 @@ fn test_deploy_uploads_and_deletes() {
 }
 
 #[test]
-#[serial]
 fn test_deploy_no_changes_no_writes() {
     let local = tempfile::tempdir().unwrap();
     let body = b"hello\n";
@@ -144,21 +137,19 @@ fn test_deploy_no_changes_no_writes() {
         ))
         .create();
     // No upload/delete mocks: any call would 501 from mockito, failing the run.
-
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
     let config = common::config_file("apikeyvalue", local.path());
 
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
-    cmd.arg("deploy").arg("--config").arg(config.path());
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("deploy")
+        .arg("--config")
+        .arg(config.path());
     cmd.assert().success();
     list_mock.assert();
 }
 
 #[test]
-#[serial]
 fn test_deploy_ignore_errors_continues_to_next_site_after_list_failure() {
     // Two sites: "broken.com" whose /list call fails, and "ok.com" whose /list
     // succeeds. With --ignore-errors, the failure on broken.com must not abort the
@@ -198,18 +189,15 @@ fn test_deploy_ignore_errors_continues_to_next_site_after_list_failure() {
         .expect(1)
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
     let config = common::config_file_multi(&[
         ("broken.com", "broken:password", broken_dir.path()),
         ("ok.com", "ok:password", ok_dir.path()),
     ]);
 
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
-    cmd.arg("--ignore-errors")
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("--ignore-errors")
         .arg("deploy")
         .arg("--config")
         .arg(config.path());
@@ -221,7 +209,6 @@ fn test_deploy_ignore_errors_continues_to_next_site_after_list_failure() {
 }
 
 #[test]
-#[serial]
 fn test_deploy_ignore_errors_continues_after_action_failure() {
     // A single site whose upload action fails. With --ignore-errors, the failed
     // action must be logged and skipped instead of aborting the deploy.
@@ -244,15 +231,12 @@ fn test_deploy_ignore_errors_continues_after_action_failure() {
         .with_body(r#"{"result":"error","error_type":"invalid_file_type","message":"bad file"}"#)
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
     let config = common::config_file("apikeyvalue", local.path());
 
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
-    cmd.arg("--ignore-errors")
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("--ignore-errors")
         .arg("deploy")
         .arg("--config")
         .arg(config.path());
@@ -263,7 +247,6 @@ fn test_deploy_ignore_errors_continues_after_action_failure() {
 }
 
 #[test]
-#[serial]
 fn test_deploy_without_ignore_errors_aborts_on_action_failure() {
     // Same setup as above, but without --ignore-errors: the failed upload must
     // abort the deploy with a non-zero exit code.
@@ -286,15 +269,14 @@ fn test_deploy_without_ignore_errors_aborts_on_action_failure() {
         .with_body(r#"{"result":"error","error_type":"invalid_file_type","message":"bad file"}"#)
         .create();
 
-    unsafe {
-        env::set_var("NEOCITIES_DEPLOY_API_URL", server.url());
-    }
-
     let config = common::config_file("apikeyvalue", local.path());
 
-    #[allow(deprecated)]
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
-    cmd.arg("deploy").arg("--config").arg(config.path());
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("deploy")
+        .arg("--config")
+        .arg(config.path());
     cmd.assert().failure().stderr(predicates::str::contains(
         "API error: bad file (invalid_file_type)",
     ));
@@ -304,11 +286,10 @@ fn test_deploy_without_ignore_errors_aborts_on_action_failure() {
 }
 
 #[test]
-#[serial]
 fn test_deploy_no_sites() {
     // Empty config (file exists but no sites): should print and succeed.
     let f = tempfile::NamedTempFile::new().unwrap();
-    let mut cmd = Command::cargo_bin(env!("CARGO_PKG_NAME")).unwrap();
+    let mut cmd = common::command();
     cmd.arg("deploy").arg("--config").arg(f.path());
     cmd.assert()
         .success()
