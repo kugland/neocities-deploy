@@ -26,8 +26,12 @@ use tempfile::NamedTempFile;
 ///
 /// `RUST_LOG` is removed so the binary uses its own default log filter regardless of what the
 /// test runner inherited (e.g. Nix exports `RUST_LOG=""`, which would silence `-v` output).
+///
+/// Uses `Command::cargo_bin`, not the `cargo_bin_cmd!` macro: only the former runs the binary
+/// through `CARGO_TARGET_<TRIPLE>_RUNNER`, which `cross` relies on (QEMU) to execute
+/// cross-compiled binaries in CI.
 pub fn command() -> Command {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("neocities-deploy");
+    let mut cmd = Command::cargo_bin("neocities-deploy").unwrap();
     cmd.env_remove("RUST_LOG");
     cmd
 }
