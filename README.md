@@ -35,7 +35,7 @@ and is not endorsed by Neocities.
 
 ### Options
 
-* `-c`, `--config-file`: Path of the configuration file.
+* `-c`, `--config`: Path of the configuration file.
 
 * `-s`, `--site`: Select a site. (If not given, all sites are selected.)
 
