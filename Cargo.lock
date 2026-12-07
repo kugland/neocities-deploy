@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "neocities-client"
-version = "0.1.30"
+version = "0.1.31"
 dependencies = [
  "base64 0.23.1",
  "derive_builder",
@@ -1300,7 +1300,7 @@ dependencies = [
 
 [[package]]
 name = "neocities-deploy"
-version = "0.1.30"
+version = "0.1.31"
 dependencies = [
  "anyhow",
  "assert_cmd",
