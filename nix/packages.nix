@@ -12,6 +12,10 @@ in {
         inherit version;
         cargoLock.lockFile = ../Cargo.lock;
         src = pkgs.lib.cleanSource ../.;
+        # ureq's rustls uses aws-lc-rs; nixpkgs builds aws-lc-sys against a system
+        # AWS-LC, which its build script finds through pkg-config.
+        nativeBuildInputs = [pkgs.pkg-config];
+        buildInputs = [pkgs.aws-lc];
         # mockito binds 127.0.0.1; the Darwin sandbox blocks loopback by default.
         __darwinAllowLocalNetworking = true;
         meta = with pkgs.lib; {
