@@ -11,7 +11,18 @@ in {
         pname = "neocities-deploy";
         inherit version;
         cargoLock.lockFile = ../Cargo.lock;
-        src = pkgs.lib.cleanSource ../.;
+        # Only what the build reads, so commits that touch docs, CI or packaging
+        # keep the same store path (and stay cached on Cachix).
+        src = pkgs.lib.fileset.toSource {
+          root = ../.;
+          fileset = pkgs.lib.fileset.unions [
+            ../.cargo
+            ../Cargo.toml
+            ../Cargo.lock
+            ../client
+            ../deploy
+          ];
+        };
         # ureq's rustls uses aws-lc-rs; nixpkgs builds aws-lc-sys against a system
         # AWS-LC, which its build script finds through pkg-config.
         nativeBuildInputs = [pkgs.pkg-config];
