@@ -55,7 +55,8 @@ pub fn deploy(params: &Params) -> Result<()> {
 /// [`MAX_UPLOAD_SIZE`], which are never sent, and files the server rejects
 /// (see [`rejection`]). They are reported with a warning, and the deploy goes
 /// on. Since they still exist locally, their remote copies, if any, are left
-/// untouched.
+/// untouched, except for a remote directory at the same path, which is
+/// deleted before the upload is tried.
 fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     log::info!("Deploying site: {}", name);
     if site.free_account.is_some() {
@@ -70,26 +71,41 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     let list = client.list()?;
     let remote = trees::remote_tree(&list)?;
     let mut skipped = Skipped::default();
+    // Path of the remote directory the previous action deleted, if any. A
+    // local file replacing a remote directory is uploaded right after it.
+    let mut deleted_dir: Option<String> = None;
     for action in Action::make_strategy(local, remote) {
+        let remote_note = if deleted_dir.take().as_deref() == Some(action.path()) {
+            "the remote directory at its path had already been deleted"
+        } else {
+            "its remote copy, if any, was left untouched"
+        };
         if let Some(size) = action.oversize() {
             log::warn!(
-                "Skipping {:?}: it is {}, over the server's {} limit; its remote copy, if any, \
-                 was left untouched",
+                "Skipping {:?}: it is {}, over the server's {} limit; {}",
                 action.path(),
                 ByteSize(size).display().si(),
-                ByteSize(MAX_UPLOAD_SIZE).display().si()
+                ByteSize(MAX_UPLOAD_SIZE).display().si(),
+                remote_note
             );
             skipped.too_large += 1;
             continue;
         }
         match action.apply(&client) {
-            Ok(()) => {}
+            Ok(()) => {
+                if let Action::DeleteRemote(entry) = &action
+                    && !entry.is_file()
+                {
+                    deleted_dir = Some(entry.path.clone());
+                }
+            }
             Err(e) => match rejection(&e) {
                 Some(message) => {
                     log::warn!(
-                        "Server rejected {:?}: {}; its remote copy, if any, was left untouched",
+                        "Server rejected {:?}: {}; {}",
                         action.path(),
-                        message
+                        message,
+                        remote_note
                     );
                     skipped.file_type += 1;
                 }

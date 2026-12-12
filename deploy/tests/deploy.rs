@@ -430,6 +430,67 @@ fn test_deploy_warns_and_keeps_remote_copies_of_rejected_files() {
 }
 
 #[test]
+fn test_deploy_warns_when_a_rejected_file_replaced_a_remote_directory() {
+    // Locally `docs` is a file; remotely it is a directory. The directory is
+    // deleted before the upload, so when the server rejects the file, the
+    // warning must not claim the remote copy was left untouched.
+    let local = tempfile::tempdir().unwrap();
+    fs::write(local.path().join("docs"), b"binary file\n").unwrap();
+
+    let mut server = Server::new();
+    let _list = server
+        .mock("GET", "/list")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(
+            r#"{"result":"success","files":[
+                { "path": "docs", "is_directory": true,
+                  "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                  "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000" }
+            ]}"#,
+        )
+        .create();
+    let delete_dir = server
+        .mock("POST", "/delete")
+        .match_body(Matcher::UrlEncoded(
+            "filenames[]".to_owned(),
+            "docs".to_owned(),
+        ))
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","message":"deleted"}"#)
+        .expect(1)
+        .create();
+    let upload = server
+        .mock("POST", "/upload")
+        .with_status(400)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"error","error_type":"invalid_file_type","message":"bad type"}"#)
+        .expect(1)
+        .create();
+
+    let config = common::config_file("apikeyvalue", local.path());
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("deploy")
+        .arg("--config")
+        .arg(config.path());
+    let output = cmd.assert().success().get_output().clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    delete_dir.assert();
+    upload.assert();
+    assert!(
+        stderr.contains(
+            "Server rejected \"docs\": bad type; the remote directory at its path had already \
+             been deleted"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn test_deploy_no_rejection_summary_without_rejections() {
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("ok.txt"), b"text file\n").unwrap();
