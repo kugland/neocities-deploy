@@ -21,8 +21,6 @@
 use crate::response::{Info, ListEntry, parse_response};
 use crate::{Auth, Error, Result};
 use derive_builder::Builder;
-use form_data_builder::FormData;
-use std::{ffi::OsStr, io::Cursor};
 use typed_path::Utf8UnixPath;
 use ureq::typestate::{WithBody, WithoutBody};
 use ureq::{Agent, RequestBuilder};
@@ -219,25 +217,7 @@ impl Client {
             "Uploading files {:?}",
             files.iter().map(|(name, _)| name).collect::<Vec<_>>()
         );
-        let mut form = FormData::new(Vec::new());
-        for (name, content) in files {
-            form.write_file(
-                name,
-                Cursor::new(content),
-                Some(OsStr::new("file")),
-                "application/octet-stream",
-            )
-            .inspect_err(|e| log::debug!("{}", e))
-            // The only occasion where in-memory fake I/O can fail is when we run out of memory,
-            // and in that case, we're screwed anyway. Having this possible panic here allows us to
-            // avoid having a variant for [`std::io::Error`] in our [`Error`] enum.
-            .expect("Failed to write file contents to form data");
-        }
-        let post_body = form
-            .finish()
-            .inspect_err(|e| log::debug!("{}", e))
-            .expect("Failed to finish form data"); // Same as above.
-        let content_type = form.content_type_header();
+        let (content_type, post_body) = encode_multipart_form(files);
         self.make_post_request("upload")
             .header("Content-Type", &content_type)
             .send(&post_body[..])
@@ -301,6 +281,41 @@ impl Client {
             .header("Accept-Charset", "utf-8")
             .header("Authorization", &self.auth.header())
     }
+}
+
+/// Encode the given files as a `multipart/form-data` body, with one part per file.
+///
+/// Returns the value for the `Content-Type` header (which carries the randomly generated
+/// boundary) and the encoded body.
+fn encode_multipart_form(files: &[(&str, &[u8])]) -> (String, Vec<u8>) {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+
+    // `RandomState` is seeded randomly by the OS, so each hasher yields unpredictable output.
+    // 32 hex digits (128 bits) make a collision with the file contents practically impossible.
+    let rand = || RandomState::new().build_hasher().finish();
+    let boundary = format!("{}{:016x}{:016x}", "-".repeat(36), rand(), rand());
+
+    let mut body = Vec::new();
+    for (name, content) in files {
+        let name = name
+            .replace('"', "%22")
+            .replace('\r', "%0D")
+            .replace('\n', "%0A");
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; \
+                 filename=\"file\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(content);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+
+    let content_type = format!("multipart/form-data; boundary={boundary}");
+    (content_type, body)
 }
 
 #[cfg(test)]
