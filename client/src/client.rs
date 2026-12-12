@@ -19,7 +19,7 @@
 //! Client for the Neocities API.
 
 use crate::response::{Info, ListEntry, parse_response};
-use crate::{Auth, Error, Result};
+use crate::{Auth, Error, ErrorKind, Result};
 use derive_builder::Builder;
 use typed_path::Utf8UnixPath;
 use ureq::typestate::{WithBody, WithoutBody};
@@ -217,6 +217,12 @@ impl Client {
             "Uploading files {:?}",
             files.iter().map(|(name, _)| name).collect::<Vec<_>>()
         );
+        if let Some((name, _)) = files.iter().find(|(name, _)| !is_valid_upload_path(name)) {
+            return Err(Error::Api {
+                message: format!("{name:?} is not a valid filename"),
+                kind: ErrorKind::InvalidFilename,
+            });
+        }
         let (content_type, post_body) = encode_multipart_form(files);
         self.make_post_request("upload")
             .header("Content-Type", &content_type)
@@ -283,9 +289,18 @@ impl Client {
     }
 }
 
+/// Whether the given path can be sent as a multipart field name and is accepted by Neocities.
+///
+/// Neocities takes the remote path from the `name` parameter of each part, and rejects control
+/// characters (which also cannot be carried in a multipart header) and backslashes. Rejecting
+/// them here gives a clear error instead of a confusing `missing_files` response.
+fn is_valid_upload_path(path: &str) -> bool {
+    !path.is_empty() && !path.chars().any(|c| c < ' ' || c == '\\')
+}
+
 /// Encode the given files as a `multipart/form-data` body, with one part per file.
 ///
-/// Returns the value for the `Content-Type` header (which carries the randomly generated
+/// The paths must satisfy [`is_valid_upload_path`]. Returns the value for the `Content-Type` header (which carries the randomly generated
 /// boundary) and the encoded body.
 fn encode_multipart_form(files: &[(&str, &[u8])]) -> (String, Vec<u8>) {
     use std::collections::hash_map::RandomState;
@@ -298,10 +313,10 @@ fn encode_multipart_form(files: &[(&str, &[u8])]) -> (String, Vec<u8>) {
 
     let mut body = Vec::new();
     for (name, content) in files {
-        let name = name
-            .replace('"', "%22")
-            .replace('\r', "%0D")
-            .replace('\n', "%0A");
+        // Neocities does not percent-decode the name, but its multipart parser (Rack) handles
+        // backslash escapes inside the quoted `name` parameter, so this is the only way to send a
+        // literal double quote.
+        let name = name.replace('"', "\\\"");
         body.extend_from_slice(
             format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; \
@@ -619,16 +634,70 @@ mod tests {
     }
 
     #[test]
-    fn multipart_escapes_special_characters_in_names() {
-        let (_, body) = encode_multipart_form(&[("a\"b\r\nc.txt", b"x")]);
+    fn multipart_escapes_double_quotes_in_names_with_backslash() {
+        let (_, body) = encode_multipart_form(&[("dir/a\"b.txt", b"x")]);
         let body = String::from_utf8(body).unwrap();
-        assert!(body.contains("name=\"a%22b%0D%0Ac.txt\"; filename=\"file\""));
-        // No raw quote, CR or LF may leak into the header line.
         let header_line = body.lines().nth(1).unwrap();
         assert_eq!(
             header_line,
-            "Content-Disposition: form-data; name=\"a%22b%0D%0Ac.txt\"; filename=\"file\""
+            "Content-Disposition: form-data; name=\"dir/a\\\"b.txt\"; filename=\"file\""
         );
+    }
+
+    #[test]
+    fn multipart_does_not_percent_encode_names() {
+        let (_, body) = encode_multipart_form(&[("50%25off.txt", b"x")]);
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.contains("name=\"50%25off.txt\""));
+    }
+
+    #[test]
+    fn upload_path_validation() {
+        for ok in [
+            "a.txt",
+            "dir/a.txt",
+            "a\"b.txt",
+            "50%off.txt",
+            "ünïcode.txt",
+            "a b.txt",
+        ] {
+            assert!(is_valid_upload_path(ok), "{ok:?} should be valid");
+        }
+        for bad in [
+            "",
+            "a\nb.txt",
+            "a\rb.txt",
+            "a\r\nb.txt",
+            "a\tb.txt",
+            "a\0b.txt",
+            "a\\b.txt",
+        ] {
+            assert!(!is_valid_upload_path(bad), "{bad:?} should be invalid");
+        }
+    }
+
+    #[test]
+    fn upload_rejects_invalid_paths_without_sending_a_request() {
+        // The mock server has no routes, so any request would produce a different error.
+        let server = Server::new();
+        let client = Client::builder()
+            .base_url(server.url())
+            .auth(Auth::from("username:password"))
+            .build()
+            .unwrap();
+        for bad in ["a\nb.txt", "a\rb.txt", "a\\b.txt"] {
+            let err = client.upload(&[("ok.txt", b"x"), (bad, b"x")]).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    Error::Api {
+                        kind: ErrorKind::InvalidFilename,
+                        ..
+                    }
+                ),
+                "{bad:?}: {err:?}"
+            );
+        }
     }
 
     #[test]

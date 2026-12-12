@@ -63,6 +63,9 @@ pub enum ErrorKind {
     MissingFiles,
     /// You tried to upload a file with a prohibited extension.
     InvalidFileType,
+    /// You tried to upload a file whose path is not valid (for instance, one containing control
+    /// characters or backslashes).
+    InvalidFilename,
     /// Server returned a 4xx/5xx status code and we couldn't parse the response as JSON.
     #[from_str(ignore)]
     Status,
@@ -92,6 +95,7 @@ mod tests {
         );
         assert_eq!(ErrorKind::MissingFiles.to_string(), "missing_files");
         assert_eq!(ErrorKind::InvalidFileType.to_string(), "invalid_file_type");
+        assert_eq!(ErrorKind::InvalidFilename.to_string(), "invalid_filename");
         assert_eq!(ErrorKind::Status.to_string(), "status");
         assert_eq!(ErrorKind::Unknown.to_string(), "unknown");
     }
@@ -105,6 +109,7 @@ mod tests {
             ErrorKind::CannotDeleteSiteDirectory,
             ErrorKind::MissingFiles,
             ErrorKind::InvalidFileType,
+            ErrorKind::InvalidFilename,
         ];
         for k in kinds {
             let s = k.to_string();
