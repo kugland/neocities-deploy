@@ -118,7 +118,7 @@ impl Action {
         use Action::*;
 
         let skip = |path: &String| {
-            let skip = !Client::has_allowed_extension(!supporter, path);
+            let skip = !Client::is_allowed_file(supporter, path);
             if skip {
                 log::warn!("Skipping {path:?}: free accounts can't upload this type of file");
             }

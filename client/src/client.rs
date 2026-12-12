@@ -250,32 +250,42 @@ impl Client {
             .and(Ok(()))
     }
 
-    /// Check whether the given path has an allowed extension for this
-    /// account.
+    /// Check whether the given path has an allowed extension for an account.
     ///
-    /// If the [`free_account`](ClientBuilder::free_account) field is set to
-    /// `true`, this method will check that the file extension of the given
-    /// path is in the list of allowed extensions. If the field is set to
-    /// `false`, this method will always return `true`.
+    /// Equivalent to [`Client::is_allowed_file`] with `supporter` set to
+    /// `!free_account`.
+    #[deprecated(
+        note = "use `Client::is_allowed_file`, whose `supporter` parameter has the inverse \
+                meaning of `free_account`"
+    )]
+    pub fn has_allowed_extension(free_account: bool, path: &str) -> bool {
+        Self::is_allowed_file(!free_account, path)
+    }
+
+    /// Check whether an account can host the file at the given path.
+    ///
+    /// If `supporter` is `true`, this method always returns `true`.
+    /// Otherwise, it checks that the file extension of the given path,
+    /// compared case-insensitively, is in the list of extensions allowed for
+    /// free accounts.
     ///
     /// For more information, see <https://neocities.org/site_files/allowed_types>.
     ///
     /// ```
-    /// # use neocities_client::{Auth, Client};
-    /// assert!(Client::has_allowed_extension(true, "hello.txt"));
-    /// assert!(!Client::has_allowed_extension(true, "hello.exe"));
+    /// # use neocities_client::Client;
+    /// assert!(Client::is_allowed_file(false, "hello.txt"));
+    /// assert!(!Client::is_allowed_file(false, "hello.exe"));
+    /// assert!(Client::is_allowed_file(true, "hello.exe"));
     /// ```
-    pub fn has_allowed_extension(free_account: bool, path: &str) -> bool {
-        if !free_account {
-            true
-        } else {
-            let unix_path = Utf8UnixPath::new(path);
-            let ext = unix_path
-                .extension()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            ALLOWED_EXTS_FOR_FREE_ACCOUNTS.contains(&ext.as_str())
+    pub fn is_allowed_file(supporter: bool, path: &str) -> bool {
+        if supporter {
+            return true;
         }
+        let ext = Utf8UnixPath::new(path)
+            .extension()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        ALLOWED_EXTS_FOR_FREE_ACCOUNTS.contains(&ext.as_str())
     }
 
     /// Build a new GET request with the given path.
@@ -936,28 +946,36 @@ mod tests {
     }
 
     #[test]
-    fn has_allowed_extension_paid_account_always_true() {
+    #[allow(deprecated)]
+    fn has_allowed_extension_inverts_free_account() {
         assert!(Client::has_allowed_extension(false, "anything.exe"));
-        assert!(Client::has_allowed_extension(false, "no_extension"));
-        assert!(Client::has_allowed_extension(false, "foo.weird"));
-    }
-
-    #[test]
-    fn has_allowed_extension_free_account_basic() {
         assert!(Client::has_allowed_extension(true, "index.html"));
-        assert!(Client::has_allowed_extension(true, "style.css"));
         assert!(!Client::has_allowed_extension(true, "evil.exe"));
-        assert!(!Client::has_allowed_extension(true, "noext"));
     }
 
     #[test]
-    fn has_allowed_extension_case_insensitive() {
-        assert!(Client::has_allowed_extension(true, "PHOTO.JPG"));
-        assert!(Client::has_allowed_extension(true, "Page.HTML"));
-        assert!(Client::has_allowed_extension(true, "MiXeD.PnG"));
+    fn is_allowed_file_supporter_always_true() {
+        assert!(Client::is_allowed_file(true, "anything.exe"));
+        assert!(Client::is_allowed_file(true, "no_extension"));
+        assert!(Client::is_allowed_file(true, "foo.weird"));
+    }
+
+    #[test]
+    fn is_allowed_file_free_account_basic() {
+        assert!(Client::is_allowed_file(false, "index.html"));
+        assert!(Client::is_allowed_file(false, "style.css"));
+        assert!(!Client::is_allowed_file(false, "evil.exe"));
+        assert!(!Client::is_allowed_file(false, "noext"));
+    }
+
+    #[test]
+    fn is_allowed_file_case_insensitive() {
+        assert!(Client::is_allowed_file(false, "PHOTO.JPG"));
+        assert!(Client::is_allowed_file(false, "Page.HTML"));
+        assert!(Client::is_allowed_file(false, "MiXeD.PnG"));
         // The server lists this one in mixed case.
-        assert!(Client::has_allowed_extension(
-            true,
+        assert!(Client::is_allowed_file(
+            false,
             "xrpc/com.atproto.identity.resolveHandle"
         ));
     }
@@ -972,19 +990,19 @@ mod tests {
     }
 
     #[test]
-    fn has_allowed_extension_nested_paths() {
-        assert!(Client::has_allowed_extension(true, "sub/dir/cat.png"));
-        assert!(!Client::has_allowed_extension(true, "sub/dir/run.sh"));
-        assert!(Client::has_allowed_extension(
-            true,
+    fn is_allowed_file_nested_paths() {
+        assert!(Client::is_allowed_file(false, "sub/dir/cat.png"));
+        assert!(!Client::is_allowed_file(false, "sub/dir/run.sh"));
+        assert!(Client::is_allowed_file(
+            false,
             "deep/nested/sub/dir/page.html"
         ));
     }
 
     #[test]
-    fn has_allowed_extension_dotfile_no_extension() {
+    fn is_allowed_file_dotfile_no_extension() {
         // ".gitignore" has no actual extension by typed_path semantics —
         // should reject for free.
-        assert!(!Client::has_allowed_extension(true, ".gitignore"));
+        assert!(!Client::is_allowed_file(false, ".gitignore"));
     }
 }
