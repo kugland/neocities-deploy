@@ -25,13 +25,6 @@ use serde_json::Value;
 use ureq::{Body, http::Response};
 
 /// Type for the response of the `/api/info` endpoint.
-///
-/// *Note:* the documentation doesn't clearly define which of the following
-/// fields are nullable. This struct was checked against the Neocities server
-/// source (`api_info_for` in `app/api.rb`): only `last_updated` and `domain`
-/// are explicitly nullable there. If any other field happens to come with a
-/// null value, deserialization will fail; this is easily solved by making the
-/// offending field optional.
 #[derive(Deserialize, Debug)]
 pub struct Info {
     /// Name of the site
