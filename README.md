@@ -106,12 +106,12 @@ proxy = "http://localhost:8081"
 contains a colon, it’s assumed to be a username:password pair.
 
 * Every local file is offered to the server, which decides what the site
-can host. Files it rejects, because free accounts can't host their type or
-because they are over the size limit, are reported with a warning, and the
-deploy goes on. Copies of them already on the site are left untouched, not
-deleted. Each site ends with a summary of the rejected files. The old
-`free_account` key is deprecated and ignored; a warning is shown if it is
-present.
+can host. Files it rejects because free accounts can't host their type are
+reported with a warning, and the deploy goes on. Files over the server's
+100 MB limit are skipped the same way, without being sent. Copies of skipped
+files already on the site are left untouched, not deleted. Each site ends
+with a summary of the skipped files. The old `free_account` key is
+deprecated and ignored; a warning is shown if it is present.
 
 ## .neocitiesignore
 

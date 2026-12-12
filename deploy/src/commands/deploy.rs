@@ -22,8 +22,9 @@ use crate::{
     trees,
 };
 use anyhow::Result;
+use bytesize::ByteSize;
 use itertools::{EitherOrBoth::*, Itertools};
-use neocities_client::{Client, ErrorKind};
+use neocities_client::{Client, ErrorKind, MAX_UPLOAD_SIZE};
 use parse_display::Display;
 use std::fs;
 
@@ -50,9 +51,11 @@ pub fn deploy(params: &Params) -> Result<()> {
 
 /// Deploy a single site, stopping at its first error.
 ///
-/// Files the server rejects (see [`rejection`]) are not errors: they are
-/// reported with a warning, and the deploy goes on. Since they still exist
-/// locally, their remote copies, if any, are left untouched.
+/// Some files are not uploaded, but are not errors either: files over
+/// [`MAX_UPLOAD_SIZE`], which are never sent, and files the server rejects
+/// (see [`rejection`]). They are reported with a warning, and the deploy goes
+/// on. Since they still exist locally, their remote copies, if any, are left
+/// untouched.
 fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     log::info!("Deploying site: {}", name);
     if site.free_account.is_some() {
@@ -66,67 +69,70 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     let local = trees::local_tree(&site.path)?;
     let list = client.list()?;
     let remote = trees::remote_tree(&list)?;
-    let mut rejected = Rejections::default();
+    let mut skipped = Skipped::default();
     for action in Action::make_strategy(local, remote) {
+        if let Some(size) = action.oversize() {
+            log::warn!(
+                "Skipping {:?}: it is {}, over the server's {} limit; its remote copy, if any, \
+                 was left untouched",
+                action.path(),
+                ByteSize(size).display().si(),
+                ByteSize(MAX_UPLOAD_SIZE).display().si()
+            );
+            skipped.too_large += 1;
+            continue;
+        }
         match action.apply(&client) {
             Ok(()) => {}
             Err(e) => match rejection(&e) {
-                Some((kind, message)) => {
+                Some(message) => {
                     log::warn!(
                         "Server rejected {:?}: {}; its remote copy, if any, was left untouched",
                         action.path(),
                         message
                     );
-                    rejected.count(kind);
+                    skipped.file_type += 1;
                 }
                 None if params.ignore_errors => log::error!("{}", e),
                 None => return Err(e),
             },
         }
     }
-    if let Some(summary) = rejected.summary() {
-        log::warn!("Site {}: the server rejected {}", name, summary);
+    if let Some(summary) = skipped.summary() {
+        log::warn!("Site {}: not uploaded: {}", name, summary);
     }
     Ok(())
 }
 
-/// If the error is the server refusing a single uploaded file, return its
-/// kind and the server's message.
+/// If the error is the server refusing an uploaded file because of its type,
+/// return the server's message.
 ///
-/// These are the errors that say nothing about the rest of the deploy: the
-/// file's type is not allowed for the account (most likely a free account,
-/// or a supporter plan that lapsed), or the file is over the per-file size
-/// limit.
-fn rejection(error: &anyhow::Error) -> Option<(&ErrorKind, &str)> {
+/// This error says nothing about the rest of the deploy: the file's type is
+/// not allowed for the account (most likely a free account, or a supporter
+/// plan that lapsed). Files over the size limit are never sent (see
+/// [`Action::oversize`]), so a [`ErrorKind::TooLarge`] means the site is out
+/// of space, which stops the deploy.
+fn rejection(error: &anyhow::Error) -> Option<&str> {
     match error.downcast_ref::<neocities_client::Error>()? {
-        neocities_client::Error::Api { kind, message }
-            if matches!(kind, ErrorKind::InvalidFileType | ErrorKind::FileTooLarge) =>
-        {
-            Some((kind, message))
-        }
+        neocities_client::Error::Api {
+            kind: ErrorKind::InvalidFileType,
+            message,
+        } => Some(message),
         _ => None,
     }
 }
 
-/// Count of the files the server rejected, by reason.
+/// Count of the files that were not uploaded, by reason.
 #[derive(Default)]
-struct Rejections {
-    /// Files whose type the account can't host.
+struct Skipped {
+    /// Files the server rejected because the account can't host their type.
     file_type: usize,
-    /// Files over the per-file size limit.
+    /// Files over [`MAX_UPLOAD_SIZE`], which were never sent.
     too_large: usize,
 }
 
-impl Rejections {
-    /// Count a rejection of the given kind (see [`rejection`]).
-    fn count(&mut self, kind: &ErrorKind) {
-        match kind {
-            ErrorKind::FileTooLarge => self.too_large += 1,
-            _ => self.file_type += 1,
-        }
-    }
-
-    /// Describe the rejections, or return `None` if there were none.
+impl Skipped {
+    /// Describe the skipped files, or return `None` if there were none.
     fn summary(&self) -> Option<String> {
         let files = |n: usize| {
             if n == 1 {
@@ -164,6 +170,20 @@ impl Action {
     fn path(&self) -> &str {
         match self {
             Action::Upload(entry) | Action::DeleteRemote(entry) => &entry.path,
+        }
+    }
+
+    /// If the action uploads a file over [`MAX_UPLOAD_SIZE`], return its
+    /// size.
+    ///
+    /// The server would reject such a file only after receiving all of it,
+    /// and with an error it also uses for a site that is out of space.
+    fn oversize(&self) -> Option<u64> {
+        match self {
+            Action::Upload(Entry {
+                info: Some(info), ..
+            }) if info.size > MAX_UPLOAD_SIZE => Some(info.size),
+            _ => None,
         }
     }
 
@@ -388,36 +408,51 @@ mod tests {
     }
 
     #[test]
-    fn rejections_summary() {
-        let mut r = Rejections::default();
-        assert_eq!(r.summary(), None);
-        r.count(&ErrorKind::InvalidFileType);
+    fn skipped_summary() {
+        let mut s = Skipped::default();
+        assert_eq!(s.summary(), None);
+        s.file_type = 1;
         assert_eq!(
-            r.summary().unwrap(),
+            s.summary().unwrap(),
             "1 file whose type free accounts can't host"
         );
-        r.count(&ErrorKind::InvalidFileType);
-        r.count(&ErrorKind::FileTooLarge);
-        r.count(&ErrorKind::FileTooLarge);
+        s.file_type = 2;
+        s.too_large = 2;
         assert_eq!(
-            r.summary().unwrap(),
+            s.summary().unwrap(),
             "2 files whose types free accounts can't host, 2 files over the size limit"
         );
     }
 
     #[test]
-    fn rejection_only_for_single_file_refusals() {
+    fn rejection_only_for_invalid_file_type() {
         let api = |kind| {
             anyhow::Error::from(neocities_client::Error::Api {
                 message: "msg".to_owned(),
                 kind,
             })
         };
-        assert!(rejection(&api(ErrorKind::InvalidFileType)).is_some());
-        assert!(rejection(&api(ErrorKind::FileTooLarge)).is_some());
+        assert_eq!(rejection(&api(ErrorKind::InvalidFileType)), Some("msg"));
+        // Out of space: every later upload would fail too.
         assert!(rejection(&api(ErrorKind::TooLarge)).is_none());
         assert!(rejection(&api(ErrorKind::InvalidAuth)).is_none());
         assert!(rejection(&anyhow::anyhow!("io error")).is_none());
+    }
+
+    #[test]
+    fn oversize_only_for_uploads_over_the_limit() {
+        let sized = |size| Entry {
+            info: Some(FileInfo {
+                size,
+                sha1_sum: "h".to_owned(),
+            }),
+            ..file("big.bin", "h")
+        };
+        let limit = MAX_UPLOAD_SIZE;
+        assert_eq!(Action::Upload(sized(limit + 1)).oversize(), Some(limit + 1));
+        // The server accepts exactly the limit.
+        assert_eq!(Action::Upload(sized(limit)).oversize(), None);
+        assert_eq!(Action::DeleteRemote(sized(limit + 1)).oversize(), None);
     }
 
     #[test]

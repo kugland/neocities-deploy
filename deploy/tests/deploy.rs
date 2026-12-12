@@ -17,6 +17,7 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use mockito::{Matcher, Server};
+use neocities_client::MAX_UPLOAD_SIZE;
 use sha1::{Digest, Sha1};
 use std::fs;
 
@@ -319,15 +320,19 @@ fn list_body(files: &[(&str, &str)]) -> String {
 
 #[test]
 fn test_deploy_warns_and_keeps_remote_copies_of_rejected_files() {
-    // The server rejects `prog.exe` (a free site can't host its type) and
-    // `big.bin` (too large). Both still exist locally, so their outdated
-    // remote copies must stay, and the deploy must go on and succeed, even
-    // without --ignore-errors. A file that is really gone locally must still
-    // be deleted.
+    // The server rejects `prog.exe` (a free site can't host its type), and
+    // `big.bin` is over the size limit, so it is never sent. Both still exist
+    // locally, so their outdated remote copies must stay, and the deploy must
+    // go on and succeed, even without --ignore-errors. A file that is really
+    // gone locally must still be deleted.
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("ok.txt"), b"text file\n").unwrap();
     fs::write(local.path().join("prog.exe"), b"binary file\n").unwrap();
-    fs::write(local.path().join("big.bin"), b"huge file\n").unwrap();
+    // Sparse, so it takes no disk space.
+    fs::File::create(local.path().join("big.bin"))
+        .unwrap()
+        .set_len(MAX_UPLOAD_SIZE + 1_000_000)
+        .unwrap();
 
     let mut server = Server::new();
     // The account type is no longer looked up.
@@ -337,7 +342,7 @@ fn test_deploy_warns_and_keeps_remote_copies_of_rejected_files() {
         .with_status(200)
         .with_header("Content-Type", "application/json")
         .with_body(list_body(&[
-            ("big.bin", &sha1_hex(b"old huge file\n")),
+            ("big.bin", "00000000000000000000000000000000000b1b1b"),
             ("gone.txt", "00000000000000000000000000000000deadbeef"),
             ("prog.exe", &sha1_hex(b"old binary file\n")),
         ]))
@@ -363,13 +368,8 @@ fn test_deploy_warns_and_keeps_remote_copies_of_rejected_files() {
         .create();
     let upload_big = server
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex("huge file".to_owned()))
-        .with_status(400)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            r#"{"result":"error","error_type":"file_too_large","message":"big.bin is too large"}"#,
-        )
-        .expect(1)
+        .match_body(Matcher::Regex("big\\.bin".to_owned()))
+        .expect(0)
         .create();
     let delete_gone = server
         .mock("POST", "/delete")
@@ -413,14 +413,17 @@ fn test_deploy_warns_and_keeps_remote_copies_of_rejected_files() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("Server rejected \"big.bin\": big.bin is too large"),
+        stderr.contains(
+            "Skipping \"big.bin\": it is 101.0 MB, over the server's 100.0 MB limit; its remote \
+             copy, if any, was left untouched"
+        ),
         "{stderr}"
     );
     assert!(!stderr.contains("Server rejected \"ok.txt\""), "{stderr}");
     assert!(
         stderr.contains(
-            "Site lorem.com: the server rejected 1 file whose type free accounts can't host, \
-             1 file over the size limit"
+            "Site lorem.com: not uploaded: 1 file whose type free accounts can't host, 1 file \
+             over the size limit"
         ),
         "{stderr}"
     );
