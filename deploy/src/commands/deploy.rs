@@ -23,7 +23,7 @@ use crate::{
 };
 use anyhow::Result;
 use itertools::{EitherOrBoth::*, Itertools};
-use neocities_client::Client;
+use neocities_client::{Client, ErrorKind};
 use parse_display::Display;
 use std::fs;
 
@@ -49,31 +49,103 @@ pub fn deploy(params: &Params) -> Result<()> {
 }
 
 /// Deploy a single site, stopping at its first error.
+///
+/// Files the server rejects (see [`rejection`]) are not errors: they are
+/// reported with a warning, and the deploy goes on. Since they still exist
+/// locally, their remote copies, if any, are left untouched.
 fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     log::info!("Deploying site: {}", name);
     if site.free_account.is_some() {
         log::warn!(
-            "Site {}: `free_account` is deprecated and ignored; the account type is now \
-             detected automatically. You can remove it from the configuration file.",
+            "Site {}: `free_account` is deprecated and ignored; files the server rejects are \
+             now reported as warnings. You can remove it from the configuration file.",
             name
         );
     }
     let client = site.build_client(params.api_url.as_deref())?;
-    let supporter = client.info()?.supporter;
     let local = trees::local_tree(&site.path)?;
     let list = client.list()?;
     let remote = trees::remote_tree(&list)?;
-    for action in Action::make_strategy(local, remote, supporter) {
-        action.apply(&client).or_else(|e| {
-            if params.ignore_errors {
-                log::error!("{}", e);
-                Ok(())
-            } else {
-                Err(e)
-            }
-        })?;
+    let mut rejected = Rejections::default();
+    for action in Action::make_strategy(local, remote) {
+        match action.apply(&client) {
+            Ok(()) => {}
+            Err(e) => match rejection(&e) {
+                Some((kind, message)) => {
+                    log::warn!(
+                        "Server rejected {:?}: {}; its remote copy, if any, was left untouched",
+                        action.path(),
+                        message
+                    );
+                    rejected.count(kind);
+                }
+                None if params.ignore_errors => log::error!("{}", e),
+                None => return Err(e),
+            },
+        }
+    }
+    if let Some(summary) = rejected.summary() {
+        log::warn!("Site {}: the server rejected {}", name, summary);
     }
     Ok(())
+}
+
+/// If the error is the server refusing a single uploaded file, return its
+/// kind and the server's message.
+///
+/// These are the errors that say nothing about the rest of the deploy: the
+/// file's type is not allowed for the account (most likely a free account,
+/// or a supporter plan that lapsed), or the file is over the per-file size
+/// limit.
+fn rejection(error: &anyhow::Error) -> Option<(&ErrorKind, &str)> {
+    match error.downcast_ref::<neocities_client::Error>()? {
+        neocities_client::Error::Api { kind, message }
+            if matches!(kind, ErrorKind::InvalidFileType | ErrorKind::FileTooLarge) =>
+        {
+            Some((kind, message))
+        }
+        _ => None,
+    }
+}
+
+/// Count of the files the server rejected, by reason.
+#[derive(Default)]
+struct Rejections {
+    /// Files whose type the account can't host.
+    file_type: usize,
+    /// Files over the per-file size limit.
+    too_large: usize,
+}
+
+impl Rejections {
+    /// Count a rejection of the given kind (see [`rejection`]).
+    fn count(&mut self, kind: &ErrorKind) {
+        match kind {
+            ErrorKind::FileTooLarge => self.too_large += 1,
+            _ => self.file_type += 1,
+        }
+    }
+
+    /// Describe the rejections, or return `None` if there were none.
+    fn summary(&self) -> Option<String> {
+        let files = |n: usize| {
+            if n == 1 {
+                "1 file".to_owned()
+            } else {
+                format!("{n} files")
+            }
+        };
+        let mut parts = Vec::new();
+        if self.file_type > 0 {
+            let n = self.file_type;
+            let verb = if n == 1 { "whose type" } else { "whose types" };
+            parts.push(format!("{} {verb} free accounts can't host", files(n)));
+        }
+        if self.too_large > 0 {
+            parts.push(format!("{} over the size limit", files(self.too_large)));
+        }
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Display)]
@@ -88,6 +160,13 @@ pub enum Action {
 }
 
 impl Action {
+    /// Path of the entry the action applies to.
+    fn path(&self) -> &str {
+        match self {
+            Action::Upload(entry) | Action::DeleteRemote(entry) => &entry.path,
+        }
+    }
+
     /// Apply the action to the client.
     fn apply(&self, client: &Client) -> Result<()> {
         log::info!("Action: {}", self);
@@ -110,28 +189,13 @@ impl Action {
     /// **Note:** This function assumes that the two trees are sorted by path.
     /// Both `local_tree` and `remote_tree` return sorted trees, so this
     /// should be a safe assumption.
-    ///
-    /// Unless `supporter` is true, local files of types free accounts can't
-    /// host are skipped: they are not uploaded, and since they still exist
-    /// locally, any remote entry at the same path is left untouched.
-    fn make_strategy(local: Vec<Entry>, remote: Vec<Entry>, supporter: bool) -> Vec<Action> {
+    fn make_strategy(local: Vec<Entry>, remote: Vec<Entry>) -> Vec<Action> {
         use Action::*;
-
-        let skip = |path: &String| {
-            let skip = !Client::is_allowed_file(supporter, path);
-            if skip {
-                log::warn!("Skipping {path:?}: free accounts can't upload this type of file");
-            }
-            skip
-        };
 
         local
             .into_iter()
             .merge_join_by(remote, |a, b| a.path.cmp(&b.path))
             .flat_map(|pair| match pair {
-                // Local file the account can't host: leave it and any remote
-                // entry at its path alone.
-                Left(l) | Both(l, _) if l.is_file() && skip(&l.path) => vec![],
                 // Local is a file, remote has no entry: upload.
                 Left(l) if l.is_file() => vec![Upload(l)],
                 // Local is a directory, remote has no entry: do nothing.
@@ -194,14 +258,14 @@ mod tests {
 
     #[test]
     fn strategy_empty() {
-        assert_eq!(Action::make_strategy(vec![], vec![], true), vec![]);
+        assert_eq!(Action::make_strategy(vec![], vec![]), vec![]);
     }
 
     #[test]
     fn strategy_local_only_file() {
         let local = vec![file("a.txt", "h1")];
         assert_eq!(
-            Action::make_strategy(local.clone(), vec![], true),
+            Action::make_strategy(local.clone(), vec![]),
             vec![Action::Upload(local[0].clone())]
         );
     }
@@ -209,14 +273,14 @@ mod tests {
     #[test]
     fn strategy_local_only_dir_does_nothing() {
         let local = vec![dir("subdir")];
-        assert_eq!(Action::make_strategy(local, vec![], true), vec![]);
+        assert_eq!(Action::make_strategy(local, vec![]), vec![]);
     }
 
     #[test]
     fn strategy_remote_only_file() {
         let remote = vec![file("a.txt", "h1")];
         assert_eq!(
-            Action::make_strategy(vec![], remote.clone(), true),
+            Action::make_strategy(vec![], remote.clone()),
             vec![Action::DeleteRemote(remote[0].clone())]
         );
     }
@@ -225,7 +289,7 @@ mod tests {
     fn strategy_remote_only_dir() {
         let remote = vec![dir("subdir")];
         assert_eq!(
-            Action::make_strategy(vec![], remote.clone(), true),
+            Action::make_strategy(vec![], remote.clone()),
             vec![Action::DeleteRemote(remote[0].clone())]
         );
     }
@@ -234,7 +298,7 @@ mod tests {
     fn strategy_same_file_no_action() {
         let local = vec![file("a.txt", "h1")];
         let remote = vec![file("a.txt", "h1")];
-        assert_eq!(Action::make_strategy(local, remote, true), vec![]);
+        assert_eq!(Action::make_strategy(local, remote), vec![]);
     }
 
     #[test]
@@ -242,7 +306,7 @@ mod tests {
         let local = vec![file("a.txt", "h1")];
         let remote = vec![file("a.txt", "h2")];
         assert_eq!(
-            Action::make_strategy(local.clone(), remote, true),
+            Action::make_strategy(local.clone(), remote),
             vec![Action::Upload(local[0].clone())]
         );
     }
@@ -252,7 +316,7 @@ mod tests {
         let local = vec![file("x", "h1")];
         let remote = vec![dir("x")];
         assert_eq!(
-            Action::make_strategy(local.clone(), remote.clone(), true),
+            Action::make_strategy(local.clone(), remote.clone()),
             vec![
                 Action::DeleteRemote(remote[0].clone()),
                 Action::Upload(local[0].clone()),
@@ -265,7 +329,7 @@ mod tests {
         let local = vec![dir("x")];
         let remote = vec![file("x", "h1")];
         assert_eq!(
-            Action::make_strategy(local, remote.clone(), true),
+            Action::make_strategy(local, remote.clone()),
             vec![Action::DeleteRemote(remote[0].clone())]
         );
     }
@@ -280,7 +344,7 @@ mod tests {
         // Local empty: subdir, subdir/a.txt, subdir/nested/b.txt all marked
         // for deletion, but only the parent delete should remain.
         assert_eq!(
-            Action::make_strategy(vec![], remote.clone(), true),
+            Action::make_strategy(vec![], remote.clone()),
             vec![Action::DeleteRemote(remote[0].clone())]
         );
     }
@@ -290,7 +354,7 @@ mod tests {
         // "foo" then "foobar" — NOT a child, must not be suppressed.
         let remote = vec![dir("foo"), file("foobar", "h1")];
         assert_eq!(
-            Action::make_strategy(vec![], remote.clone(), true),
+            Action::make_strategy(vec![], remote.clone()),
             vec![
                 Action::DeleteRemote(remote[0].clone()),
                 Action::DeleteRemote(remote[1].clone()),
@@ -320,42 +384,40 @@ mod tests {
             Action::Upload(local[1].clone()),        // modified.txt
             Action::Upload(local[2].clone()),        // new.txt
         ];
-        assert_eq!(Action::make_strategy(local, remote, true), expected);
+        assert_eq!(Action::make_strategy(local, remote), expected);
     }
 
     #[test]
-    fn strategy_free_account_skips_disallowed_local_file() {
-        let local = vec![file("prog.exe", "h1"), file("ok.txt", "h2")];
+    fn rejections_summary() {
+        let mut r = Rejections::default();
+        assert_eq!(r.summary(), None);
+        r.count(&ErrorKind::InvalidFileType);
         assert_eq!(
-            Action::make_strategy(local.clone(), vec![], false),
-            vec![Action::Upload(local[1].clone())]
+            r.summary().unwrap(),
+            "1 file whose type free accounts can't host"
+        );
+        r.count(&ErrorKind::InvalidFileType);
+        r.count(&ErrorKind::FileTooLarge);
+        r.count(&ErrorKind::FileTooLarge);
+        assert_eq!(
+            r.summary().unwrap(),
+            "2 files whose types free accounts can't host, 2 files over the size limit"
         );
     }
 
     #[test]
-    fn strategy_supporter_uploads_disallowed_local_file() {
-        let local = vec![file("prog.exe", "h1")];
-        assert_eq!(
-            Action::make_strategy(local.clone(), vec![], true),
-            vec![Action::Upload(local[0].clone())]
-        );
-    }
-
-    #[test]
-    fn strategy_free_account_keeps_remote_copies_of_skipped_files() {
-        // Skipped files still exist locally, so their remote copies (even
-        // outdated ones) must stay; files that are really gone locally must
-        // still be deleted.
-        let local = vec![file("notes", "h_new"), file("prog.exe", "h_exe")];
-        let remote = vec![
-            file("notes", "h_old"),
-            file("gone.txt", "h_gone"),
-            file("prog.exe", "h_exe"),
-        ];
-        assert_eq!(
-            Action::make_strategy(local, remote.clone(), false),
-            vec![Action::DeleteRemote(remote[1].clone())]
-        );
+    fn rejection_only_for_single_file_refusals() {
+        let api = |kind| {
+            anyhow::Error::from(neocities_client::Error::Api {
+                message: "msg".to_owned(),
+                kind,
+            })
+        };
+        assert!(rejection(&api(ErrorKind::InvalidFileType)).is_some());
+        assert!(rejection(&api(ErrorKind::FileTooLarge)).is_some());
+        assert!(rejection(&api(ErrorKind::TooLarge)).is_none());
+        assert!(rejection(&api(ErrorKind::InvalidAuth)).is_none());
+        assert!(rejection(&anyhow::anyhow!("io error")).is_none());
     }
 
     #[test]

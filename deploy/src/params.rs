@@ -139,10 +139,10 @@ pub struct Config {
 pub struct Site {
     /// Authentication method to use.
     pub auth: Auth,
-    /// Deprecated and ignored: whether the account is free or paid is now
-    /// detected automatically. Kept so that old configuration files still
-    /// load; a warning is logged when it is present. Never written back, so
-    /// saving the configuration removes it.
+    /// Deprecated and ignored: every file is offered to the server, and
+    /// files it rejects are reported as warnings. Kept so that old
+    /// configuration files still load; a warning is logged when it is
+    /// present. Never written back, so saving the configuration removes it.
     #[serde(skip_serializing)]
     pub free_account: Option<bool>,
     /// Path to the local directory.

@@ -105,11 +105,13 @@ proxy = "http://localhost:8081"
 * The `auth` field can be either a username:password pair or an API key. If it
 contains a colon, it’s assumed to be a username:password pair.
 
-* Whether the account is free or paid is detected automatically on every
-deploy. For free accounts, local files of types that free accounts can't
-upload are skipped with a warning; copies of them already on the site are
-left untouched, not deleted. The old `free_account` key is deprecated and
-ignored; a warning is shown if it is present.
+* Every local file is offered to the server, which decides what the site
+can host. Files it rejects, because free accounts can't host their type or
+because they are over the size limit, are reported with a warning, and the
+deploy goes on. Copies of them already on the site are left untouched, not
+deleted. Each site ends with a summary of the rejected files. The old
+`free_account` key is deprecated and ignored; a warning is shown if it is
+present.
 
 ## .neocitiesignore
 

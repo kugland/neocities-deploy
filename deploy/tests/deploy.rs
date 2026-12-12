@@ -42,8 +42,6 @@ fn test_deploy_uploads_and_deletes() {
 
     // ----- mock server -----
     let mut server = Server::new();
-    let _info = common::mock_info(&mut server, true);
-
     let list_body = format!(
         r#"{{
             "result": "success",
@@ -124,7 +122,6 @@ fn test_deploy_no_changes_no_writes() {
     fs::write(local.path().join("only.txt"), body).unwrap();
 
     let mut server = Server::new();
-    let _info = common::mock_info(&mut server, true);
     let list_mock = server
         .mock("GET", "/list")
         .with_status(200)
@@ -169,8 +166,6 @@ fn test_deploy_ignore_errors_continues_to_next_site_after_list_failure() {
     fs::write(ok_dir.path().join("new.txt"), ok_content).unwrap();
 
     let mut server = Server::new();
-    let _info = common::mock_info(&mut server, true);
-
     let broken_list_mock = server
         .mock("GET", "/list")
         .match_header("Authorization", "Basic YnJva2VuOnBhc3N3b3Jk") // broken:password
@@ -218,15 +213,14 @@ fn test_deploy_ignore_errors_continues_to_next_site_after_list_failure() {
 
 #[test]
 fn test_deploy_ignore_errors_continues_after_action_failure() {
-    // A single site whose upload action fails. With --ignore-errors, the
+    // A single site whose upload fails with an error that doesn't just
+    // reject the file (the site is out of space). With --ignore-errors, the
     // failed action must be logged and skipped instead of aborting the
     // deploy.
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("new.txt"), b"brand new file\n").unwrap();
 
     let mut server = Server::new();
-    let _info = common::mock_info(&mut server, true);
-
     let list_mock = server
         .mock("GET", "/list")
         .with_status(200)
@@ -238,7 +232,7 @@ fn test_deploy_ignore_errors_continues_after_action_failure() {
         .mock("POST", "/upload")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"error","error_type":"invalid_file_type","message":"bad file"}"#)
+        .with_body(r#"{"result":"error","error_type":"too_large","message":"no space"}"#)
         .create();
 
     let config = common::config_file("apikeyvalue", local.path());
@@ -259,13 +253,12 @@ fn test_deploy_ignore_errors_continues_after_action_failure() {
 #[test]
 fn test_deploy_without_ignore_errors_aborts_on_action_failure() {
     // Same setup as above, but without --ignore-errors: the failed upload
-    // must abort the deploy with a non-zero exit code.
+    // must abort the deploy with a non-zero exit code. Unlike rejections of
+    // single files, running out of space stops the deploy.
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("new.txt"), b"brand new file\n").unwrap();
 
     let mut server = Server::new();
-    let _info = common::mock_info(&mut server, true);
-
     let list_mock = server
         .mock("GET", "/list")
         .with_status(200)
@@ -277,7 +270,7 @@ fn test_deploy_without_ignore_errors_aborts_on_action_failure() {
         .mock("POST", "/upload")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"error","error_type":"invalid_file_type","message":"bad file"}"#)
+        .with_body(r#"{"result":"error","error_type":"too_large","message":"no space"}"#)
         .create();
 
     let config = common::config_file("apikeyvalue", local.path());
@@ -288,9 +281,9 @@ fn test_deploy_without_ignore_errors_aborts_on_action_failure() {
         .arg("deploy")
         .arg("--config")
         .arg(config.path());
-    cmd.assert().failure().stderr(predicates::str::contains(
-        "API error: bad file (invalid_file_type)",
-    ));
+    cmd.assert()
+        .failure()
+        .stderr(predicates::str::contains("API error: no space (too_large)"));
 
     list_mock.assert();
     upload_mock.assert();
@@ -307,21 +300,47 @@ fn test_deploy_no_sites() {
         .stderr(predicates::str::contains("No sites to deploy"));
 }
 
-/// Run a deploy of a directory with `ok.txt` and `prog.exe` against a server
-/// that reports the given `supporter` value, and return the command output.
-/// `.txt` is allowed for free accounts, `.exe` is not.
-fn deploy_txt_and_exe(supporter: bool, config_extra: &str, expect_exe: bool) -> String {
+/// A `/list` response body with the given `(path, sha1)` file entries.
+fn list_body(files: &[(&str, &str)]) -> String {
+    let entries = files
+        .iter()
+        .map(|(path, sha)| {
+            format!(
+                r#"{{ "path": "{path}", "is_directory": false, "size": 1,
+                      "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                      "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                      "sha1_hash": "{sha}" }}"#
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(r#"{{"result":"success","files":[{entries}]}}"#)
+}
+
+#[test]
+fn test_deploy_warns_and_keeps_remote_copies_of_rejected_files() {
+    // The server rejects `prog.exe` (a free site can't host its type) and
+    // `big.bin` (too large). Both still exist locally, so their outdated
+    // remote copies must stay, and the deploy must go on and succeed, even
+    // without --ignore-errors. A file that is really gone locally must still
+    // be deleted.
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("ok.txt"), b"text file\n").unwrap();
     fs::write(local.path().join("prog.exe"), b"binary file\n").unwrap();
+    fs::write(local.path().join("big.bin"), b"huge file\n").unwrap();
 
     let mut server = Server::new();
-    let info = common::mock_info(&mut server, supporter);
+    // The account type is no longer looked up.
+    let info = server.mock("GET", "/info").expect(0).create();
     let list = server
         .mock("GET", "/list")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","files":[]}"#)
+        .with_body(list_body(&[
+            ("big.bin", &sha1_hex(b"old huge file\n")),
+            ("gone.txt", "00000000000000000000000000000000deadbeef"),
+            ("prog.exe", &sha1_hex(b"old binary file\n")),
+        ]))
         .create();
     let upload_txt = server
         .mock("POST", "/upload")
@@ -331,79 +350,26 @@ fn deploy_txt_and_exe(supporter: bool, config_extra: &str, expect_exe: bool) -> 
         .with_body(r#"{"result":"success","message":"uploaded"}"#)
         .expect(1)
         .create();
-    // If `.exe` must not be uploaded, any request to this mock fails the
-    // assertion below.
     let upload_exe = server
         .mock("POST", "/upload")
         .match_body(Matcher::Regex("binary file".to_owned()))
-        .with_status(200)
+        .with_status(400)
         .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"uploaded"}"#)
-        .expect(usize::from(expect_exe))
-        .create();
-
-    let config = common::config_file("apikeyvalue", local.path());
-    if !config_extra.is_empty() {
-        let text = fs::read_to_string(config.path()).unwrap();
-        fs::write(config.path(), format!("{text}{config_extra}")).unwrap();
-    }
-
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    let output = cmd.assert().success().get_output().clone();
-
-    info.assert();
-    list.assert();
-    upload_txt.assert();
-    upload_exe.assert();
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-#[test]
-fn test_deploy_free_account_skips_disallowed_extensions() {
-    let stderr = deploy_txt_and_exe(false, "", false);
-    assert!(!stderr.contains("deprecated"), "{stderr}");
-    // The skipped file is reported, and the allowed one is not.
-    assert!(stderr.contains("Skipping \"prog.exe\""), "{stderr}");
-    assert!(!stderr.contains("Skipping \"ok.txt\""), "{stderr}");
-}
-
-#[test]
-fn test_deploy_free_account_keeps_remote_copies_of_skipped_files() {
-    // A free account whose site already hosts files the client won't upload
-    // (e.g. uploaded while the account was a supporter). They still exist
-    // locally, so they must not be deleted remotely; a file that is really
-    // gone locally must still be deleted.
-    let local = tempfile::tempdir().unwrap();
-    let exe = b"binary file\n";
-    let notes = b"some notes\n";
-    fs::write(local.path().join("prog.exe"), exe).unwrap();
-    fs::write(local.path().join("notes"), notes).unwrap();
-
-    let mut server = Server::new();
-    let info = common::mock_info(&mut server, false);
-    let entry = |path: &str, sha: &str| {
-        format!(
-            r#"{{ "path": "{path}", "is_directory": false, "size": 1,
-                  "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                  "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                  "sha1_hash": "{sha}" }}"#
+        .with_body(
+            r#"{"result":"error","error_type":"invalid_file_type",
+                "message":"prog.exe is not an allowed file type for free sites, supporter required"}"#,
         )
-    };
-    let list = server
-        .mock("GET", "/list")
-        .with_status(200)
+        .expect(1)
+        .create();
+    let upload_big = server
+        .mock("POST", "/upload")
+        .match_body(Matcher::Regex("huge file".to_owned()))
+        .with_status(400)
         .with_header("Content-Type", "application/json")
-        .with_body(format!(
-            r#"{{"result":"success","files":[{},{},{}]}}"#,
-            entry("notes", &sha1_hex(b"old notes\n")),
-            entry("gone.txt", "00000000000000000000000000000000deadbeef"),
-            entry("prog.exe", &sha1_hex(exe)),
-        ))
+        .with_body(
+            r#"{"result":"error","error_type":"file_too_large","message":"big.bin is too large"}"#,
+        )
+        .expect(1)
         .create();
     let delete_gone = server
         .mock("POST", "/delete")
@@ -416,11 +382,9 @@ fn test_deploy_free_account_keeps_remote_copies_of_skipped_files() {
         .with_body(r#"{"result":"success","message":"deleted"}"#)
         .expect(1)
         .create();
-    // Any other delete or upload hits no mock and fails the deploy; these
-    // mocks only make the failure point at the culprit.
-    let delete_skipped = server
+    let delete_rejected = server
         .mock("POST", "/delete")
-        .match_body(Matcher::Regex("prog\\.exe|notes".to_owned()))
+        .match_body(Matcher::Regex("prog\\.exe|big\\.bin".to_owned()))
         .with_status(200)
         .with_header("Content-Type", "application/json")
         .with_body(r#"{"result":"success","message":"deleted"}"#)
@@ -439,23 +403,100 @@ fn test_deploy_free_account_keeps_remote_copies_of_skipped_files() {
 
     info.assert();
     list.assert();
+    upload_txt.assert();
+    upload_exe.assert();
+    upload_big.assert();
     delete_gone.assert();
-    delete_skipped.assert();
-    assert!(stderr.contains("Skipping \"prog.exe\""), "{stderr}");
-    assert!(stderr.contains("Skipping \"notes\""), "{stderr}");
+    delete_rejected.assert();
+    assert!(
+        stderr.contains("Server rejected \"prog.exe\": prog.exe is not an allowed file type"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Server rejected \"big.bin\": big.bin is too large"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("Server rejected \"ok.txt\""), "{stderr}");
+    assert!(
+        stderr.contains(
+            "Site lorem.com: the server rejected 1 file whose type free accounts can't host, \
+             1 file over the size limit"
+        ),
+        "{stderr}"
+    );
 }
 
 #[test]
-fn test_deploy_supporter_uploads_all_extensions() {
-    let stderr = deploy_txt_and_exe(true, "", true);
-    assert!(!stderr.contains("Skipping"), "{stderr}");
+fn test_deploy_no_rejection_summary_without_rejections() {
+    let local = tempfile::tempdir().unwrap();
+    fs::write(local.path().join("ok.txt"), b"text file\n").unwrap();
+
+    let mut server = Server::new();
+    let _list = server
+        .mock("GET", "/list")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(list_body(&[]))
+        .create();
+    let _upload = server
+        .mock("POST", "/upload")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .create();
+
+    let config = common::config_file("apikeyvalue", local.path());
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("deploy")
+        .arg("--config")
+        .arg(config.path());
+    let output = cmd.assert().success().get_output().clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("rejected"), "{stderr}");
 }
 
 #[test]
 fn test_deploy_deprecated_free_account_key_is_ignored_and_warned() {
-    // `free_account = true` would have hidden `.exe`, but the server says
-    // the account is a supporter, so it must be uploaded anyway.
-    let stderr = deploy_txt_and_exe(true, "free_account = true\n", true);
-    assert!(stderr.contains("free_account"), "{stderr}");
-    assert!(stderr.contains("deprecated"), "{stderr}");
+    // `free_account = true` used to hide `.exe` files; now every file is
+    // offered to the server.
+    let local = tempfile::tempdir().unwrap();
+    fs::write(local.path().join("prog.exe"), b"binary file\n").unwrap();
+
+    let mut server = Server::new();
+    let _list = server
+        .mock("GET", "/list")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(list_body(&[]))
+        .create();
+    let upload_exe = server
+        .mock("POST", "/upload")
+        .match_body(Matcher::Regex("binary file".to_owned()))
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .expect(1)
+        .create();
+
+    let config = common::config_file("apikeyvalue", local.path());
+    let text = fs::read_to_string(config.path()).unwrap();
+    fs::write(config.path(), format!("{text}free_account = true\n")).unwrap();
+
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("deploy")
+        .arg("--config")
+        .arg(config.path());
+    let output = cmd.assert().success().get_output().clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    upload_exe.assert();
+    assert!(
+        stderr.contains("`free_account` is deprecated and ignored"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("detected automatically"), "{stderr}");
 }

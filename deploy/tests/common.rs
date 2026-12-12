@@ -60,18 +60,3 @@ pub fn config_file_multi(sites: &[(&str, &str, &Path)]) -> NamedTempFile {
     file.write_all(text.as_bytes()).unwrap();
     file
 }
-
-/// Mock the `/info` endpoint of the given server, reporting the given
-/// `supporter` value, for any credentials.
-pub fn mock_info(server: &mut mockito::Server, supporter: bool) -> mockito::Mock {
-    server
-        .mock("GET", "/info")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(format!(
-            r#"{{"result":"success","info":{{"sitename":"lorem","views":0,"hits":0,
-                "created_at":"Sat, 13 Feb 2016 03:04:00 -0000","last_updated":null,
-                "domain":null,"supporter":{supporter},"tags":[]}}}}"#
-        ))
-        .create()
-}
