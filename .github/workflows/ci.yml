@@ -16,7 +16,61 @@ concurrency:
 env:
   RUST_BACKTRACE: 1
 
+# Least privilege by default; jobs that need more declare it themselves.
+permissions:
+  contents: read
+
 jobs:
+  # Pull requests that only touch files which cannot affect the built binaries
+  # skip the expensive jobs. Pushes and tags always run everything. Anything not
+  # on the allowlist counts as a code change, so new paths fail safe.
+  changes:
+    name: "Detect code changes"
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" != pull_request ]]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ignorable='^(README\.md|LICENSE|renovate\.json|\.github/dependabot\.yml|\.github/prompts/.*|aur/.*)$'
+          # Capture first so an API failure fails the job instead of reading as "no code changes".
+          files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+          code=false
+          while IFS= read -r f; do
+            [[ -z "$f" || "$f" =~ $ignorable ]] && continue
+            echo "code change: $f"
+            code=true
+          done <<< "$files"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  # The single required status check. Skipped jobs count as passing here, which
+  # matrix jobs skipped by `if:` cannot do on their own (they report unexpanded names).
+  ci-gate:
+    name: "CI Gate"
+    if: ${{ always() }}
+    needs: [dedupe, changes, sanity-checks, nix-build, test-and-build]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require every job to succeed or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null
+
   # A tagged commit pushed to a branch triggers two runs; keep only the tag run.
   dedupe:
     name: "Dedupe branch/tag runs"
@@ -44,8 +98,8 @@ jobs:
           done
 
   sanity-checks:
-    needs: dedupe
-    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' }}
+    needs: [dedupe, changes]
+    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' && needs.changes.outputs.code == 'true' }}
     name: "Sanity Checks"
     runs-on: ubuntu-latest
     permissions:
@@ -98,8 +152,8 @@ jobs:
       - run: cargo build --locked --release
 
   nix-build:
-    needs: dedupe
-    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' }}
+    needs: [dedupe, changes]
+    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' && needs.changes.outputs.code == 'true' }}
     name: "Nix / ${{ matrix.system }}"
     runs-on: ${{ matrix.os }}
     permissions:
@@ -120,7 +174,8 @@ jobs:
       - uses: cachix/cachix-action@v18
         with:
           name: neocities-deploy
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          # The token is only handed to non-PR runs, so code from dependency-update PRs never sees it.
+          authToken: ${{ github.event_name != 'pull_request' && secrets.CACHIX_AUTH_TOKEN || '' }}
           # Pull on every run; push from branch and tag runs, never from PRs.
           skipPush: ${{ github.event_name == 'pull_request' }}
       - name: Build package
@@ -132,6 +187,8 @@ jobs:
     needs: sanity-checks
     name: "${{ matrix.platform.target }} / ${{ matrix.toolchain }}"
     runs-on: ${{ matrix.platform.os }}
+    # Nightly is informational: its breakage must not block merges.
+    continue-on-error: ${{ matrix.toolchain == 'nightly' }}
     permissions:
       contents: read
     strategy:
