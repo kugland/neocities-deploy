@@ -32,12 +32,19 @@ const DEFAULT_BASE_URL: &str = "https://neocities.org/api";
 const DEFAULT_USER_AGENT: &str = concat!("neocities_client/", env!("CARGO_PKG_VERSION"));
 
 /// List of file extensions allowed for free accounts.
+///
+/// Mirrors `Site::VALID_EXTENSIONS` in `models/site.rb` of
+/// <https://github.com/neocities/neocities>, plus `pub`. The server also
+/// accepts any file it detects as text or JSON, whatever its extension,
+/// which can't be decided from the extension alone; `pub` files are
+/// almost always text.
 const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "apng",
     "asc",
     "atom",
     "avif",
     "bin",
+    "cjs",
     "css",
     "csv",
     "dae",
@@ -45,6 +52,8 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "epub",
     "geojson",
     "gif",
+    "glb",
+    "glsl",
     "gltf",
     "gpg",
     "htm",
@@ -54,6 +63,7 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "jpg",
     "js",
     "json",
+    "jxl",
     "key",
     "kml",
     "knowl",
@@ -65,6 +75,7 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "mf",
     "mid",
     "midi",
+    "mjs",
     "mtl",
     "obj",
     "opml",
@@ -75,14 +86,17 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "pls",
     "png",
     "pub",
+    "py",
     "rdf",
-    "resolveHandle",
+    "resolvehandle",
     "rss",
     "sass",
     "scss",
+    "sf2",
     "svg",
     "text",
     "toml",
+    "ts",
     "tsv",
     "ttf",
     "txt",
@@ -93,6 +107,8 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "woff2",
     "xcf",
     "xml",
+    "xsl",
+    "xslt",
     "yaml",
     "yml",
 ];
@@ -939,6 +955,20 @@ mod tests {
         assert!(Client::has_allowed_extension(true, "PHOTO.JPG"));
         assert!(Client::has_allowed_extension(true, "Page.HTML"));
         assert!(Client::has_allowed_extension(true, "MiXeD.PnG"));
+        // The server lists this one in mixed case.
+        assert!(Client::has_allowed_extension(
+            true,
+            "xrpc/com.atproto.identity.resolveHandle"
+        ));
+    }
+
+    #[test]
+    fn allowed_extensions_are_lowercase() {
+        // Extensions are lowercased before the lookup, so an entry with an
+        // uppercase letter could never match.
+        for ext in ALLOWED_EXTS_FOR_FREE_ACCOUNTS {
+            assert_eq!(*ext, ext.to_ascii_lowercase());
+        }
     }
 
     #[test]
