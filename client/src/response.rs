@@ -35,7 +35,8 @@ pub struct Info {
     pub hits: u64,
     /// Date and time of the creation of the site
     pub created_at: String,
-    /// Date and time of the last update of the site (*`null` if never updated*)
+    /// Date and time of the last update of the site (*`null` if never
+    /// updated*)
     pub last_updated: Option<String>,
     /// Optional custom domain (*only for paid accounts*)
     pub domain: Option<String>,
