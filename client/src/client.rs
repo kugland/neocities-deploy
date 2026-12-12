@@ -1,20 +1,20 @@
-////////       This file is part of the source code for neocities-client, a Rust           ////////
-////////       library for interacting with the https://neocities.org/ API.                ////////
-////////                                                                                   ////////
-////////                       Copyright © 2024–2026   André Kugland                       ////////
-////////                                                                                   ////////
-////////       This program is free software: you can redistribute it and/or modify        ////////
-////////       it under the terms of the GNU General Public License as published by        ////////
-////////       the Free Software Foundation, either version 3 of the License, or           ////////
-////////       (at your option) any later version.                                         ////////
-////////                                                                                   ////////
-////////       This program is distributed in the hope that it will be useful,             ////////
-////////       but WITHOUT ANY WARRANTY; without even the implied warranty of              ////////
-////////       MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the                ////////
-////////       GNU General Public License for more details.                                ////////
-////////                                                                                   ////////
-////////       You should have received a copy of the GNU General Public License           ////////
-////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
+//  This file is part of the source code for neocities-client, a Rust      //
+//  library for interacting with the https://neocities.org/ API.           //
+//                                                                         //
+//  Copyright © 2024–2026 André Kugland                                    //
+//                                                                         //
+//  This program is free software: you can redistribute it and/or modify   //
+//  it under the terms of the GNU General Public License as published by   //
+//  the Free Software Foundation, either version 3 of the License, or      //
+//  (at your option) any later version.                                    //
+//                                                                         //
+//  This program is distributed in the hope that it will be useful,        //
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of         //
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the           //
+//  GNU General Public License for more details.                           //
+//                                                                         //
+//  You should have received a copy of the GNU General Public License      //
+//  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 //! Client for the Neocities API.
 
@@ -99,8 +99,8 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
 
 /// Client for the Neocities API.
 ///
-/// This struct is used to make requests to the Neocities API. It can be built using the
-/// [`Client::builder()`](#method.builder) method, which returns a
+/// This struct is used to make requests to the Neocities API. It can be built
+/// using the [`Client::builder()`](#method.builder) method, which returns a
 /// [`ClientBuilder`](struct.ClientBuilder.html) struct.
 ///
 /// ```
@@ -114,8 +114,8 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
 pub struct Client {
     /// Instance of [`ureq::Agent`] to use for the requests.
     ///
-    /// Override this if you want to customize the [`Agent`](ureq::Agent), for example, to use a
-    /// proxy, to set a timeout, to add middlewares, *&c*.
+    /// Override this if you want to customize the [`Agent`](ureq::Agent), for
+    /// example, to use a proxy, to set a timeout, to add middlewares, *&c*.
     #[builder(default = "Agent::config_builder().http_status_as_error(false).build().into()")]
     ureq_agent: Agent,
     /// Base URL for the Neocities API.
@@ -197,8 +197,8 @@ impl Client {
 
     /// Upload one or more files to the website.
     ///
-    /// This method receives a list of tuples, each containing the path of the file and the
-    /// contents of the file.
+    /// This method receives a list of tuples, each containing the path of the
+    /// file and the contents of the file.
     ///
     /// ```no_run
     /// # use neocities_client::{Auth, Client, Result};
@@ -234,11 +234,13 @@ impl Client {
             .and(Ok(()))
     }
 
-    /// Check whether the given path has an allowed extension for this account.
+    /// Check whether the given path has an allowed extension for this
+    /// account.
     ///
-    /// If the [`free_account`](ClientBuilder::free_account) field is set to `true`, this method
-    /// will check that the file extension of the given path is in the list of allowed extensions.
-    /// If the field is set to `false`, this method will always return `true`.
+    /// If the [`free_account`](ClientBuilder::free_account) field is set to
+    /// `true`, this method will check that the file extension of the given
+    /// path is in the list of allowed extensions. If the field is set to
+    /// `false`, this method will always return `true`.
     ///
     /// For more information, see <https://neocities.org/site_files/allowed_types>.
     ///
@@ -260,11 +262,10 @@ impl Client {
         }
     }
 
-    // ------------------------------------ Private methods ------------------------------------ //
-
     /// Build a new GET request with the given path.
     ///
-    /// This method will set the appropriate headers, including the `Authorization` header.
+    /// This method will set the appropriate headers, including the
+    /// `Authorization` header.
     fn make_get_request(&self, path: &str) -> RequestBuilder<WithoutBody> {
         let path = format!("{}/{}", self.base_url, path);
         self.ureq_agent
@@ -277,7 +278,8 @@ impl Client {
 
     /// Build a new POST request with the given path.
     ///
-    /// This method will set the appropriate headers, including the `Authorization` header.
+    /// This method will set the appropriate headers, including the
+    /// `Authorization` header.
     fn make_post_request(&self, path: &str) -> RequestBuilder<WithBody> {
         let path = format!("{}/{}", self.base_url, path);
         self.ureq_agent
@@ -289,35 +291,39 @@ impl Client {
     }
 }
 
-/// Whether the given path can be sent as a multipart field name and is accepted by Neocities.
+/// Whether the given path can be sent as a multipart field name and is
+/// accepted by Neocities.
 ///
-/// Neocities takes the remote path from the `name` parameter of each part, and rejects control
-/// characters (which also cannot be carried in a multipart header) and backslashes. Rejecting
-/// them here gives a clear error instead of a confusing `missing_files` response.
+/// Neocities takes the remote path from the `name` parameter of each part,
+/// and rejects control characters (which also cannot be carried in a
+/// multipart header) and backslashes. Rejecting them here gives a clear error
+/// instead of a confusing `missing_files` response.
 fn is_valid_upload_path(path: &str) -> bool {
     !path.is_empty() && !path.chars().any(|c| c < ' ' || c == '\\')
 }
 
-/// Encode the given files as a `multipart/form-data` body, with one part per file.
+/// Encode the given files as a `multipart/form-data` body, with one part per
+/// file.
 ///
 /// The paths must satisfy [`is_valid_upload_path`].
 ///
-/// Returns the value for the `Content-Type` header (which carries the randomly generated
-/// boundary) and the encoded body.
+/// Returns the value for the `Content-Type` header (which carries the
+/// randomly generated boundary) and the encoded body.
 fn encode_multipart_form(files: &[(&str, &[u8])]) -> (String, Vec<u8>) {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
 
-    // `RandomState` is seeded randomly by the OS, so each hasher yields unpredictable output.
-    // 32 hex digits (128 bits) make a collision with the file contents practically impossible.
+    // `RandomState` is seeded randomly by the OS, so each hasher yields
+    // unpredictable output. 32 hex digits (128 bits) make a collision with
+    // the file contents practically impossible.
     let rand = || RandomState::new().build_hasher().finish();
     let boundary = format!("{}{:016x}{:016x}", "-".repeat(36), rand(), rand());
 
     let mut body = Vec::new();
     for (name, content) in files {
-        // Neocities does not percent-decode the name, but its multipart parser (Rack) handles
-        // backslash escapes inside the quoted `name` parameter, so this is the only way to send a
-        // literal double quote.
+        // Neocities does not percent-decode the name, but its multipart
+        // parser (Rack) handles backslash escapes inside the quoted `name`
+        // parameter, so this is the only way to send a literal double quote.
         let name = name.replace('"', "\\\"");
         body.extend_from_slice(
             format!(
@@ -680,7 +686,8 @@ mod tests {
 
     #[test]
     fn upload_rejects_invalid_paths_without_sending_a_request() {
-        // The mock server has no routes, so any request would produce a different error.
+        // The mock server has no routes, so any request would produce a
+        // different error.
         let server = Server::new();
         let client = Client::builder()
             .base_url(server.url())
@@ -938,7 +945,8 @@ mod tests {
 
     #[test]
     fn has_allowed_extension_dotfile_no_extension() {
-        // ".gitignore" has no actual extension by typed_path semantics — should reject for free.
+        // ".gitignore" has no actual extension by typed_path semantics —
+        // should reject for free.
         assert!(!Client::has_allowed_extension(true, ".gitignore"));
     }
 }

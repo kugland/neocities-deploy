@@ -1,20 +1,20 @@
-////////       This file is part of the source code for neocities-deploy, a command-       ////////
-////////       line tool for deploying your Neocities site.                                ////////
-////////                                                                                   ////////
-////////                       Copyright © 2024–2026   André Kugland                       ////////
-////////                                                                                   ////////
-////////       This program is free software: you can redistribute it and/or modify        ////////
-////////       it under the terms of the GNU General Public License as published by        ////////
-////////       the Free Software Foundation, either version 3 of the License, or           ////////
-////////       (at your option) any later version.                                         ////////
-////////                                                                                   ////////
-////////       This program is distributed in the hope that it will be useful,             ////////
-////////       but WITHOUT ANY WARRANTY; without even the implied warranty of              ////////
-////////       MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the                ////////
-////////       GNU General Public License for more details.                                ////////
-////////                                                                                   ////////
-////////       You should have received a copy of the GNU General Public License           ////////
-////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
+//  This file is part of the source code for neocities-deploy, a command-  //
+//  line tool for deploying your Neocities site.                           //
+//                                                                         //
+//  Copyright © 2024–2026 André Kugland                                    //
+//                                                                         //
+//  This program is free software: you can redistribute it and/or modify   //
+//  it under the terms of the GNU General Public License as published by   //
+//  the Free Software Foundation, either version 3 of the License, or      //
+//  (at your option) any later version.                                    //
+//                                                                         //
+//  This program is distributed in the hope that it will be useful,        //
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of         //
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the           //
+//  GNU General Public License for more details.                           //
+//                                                                         //
+//  You should have received a copy of the GNU General Public License      //
+//  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use mockito::{Matcher, Server};
 use sha1::{Digest, Sha1};
@@ -136,7 +136,8 @@ fn test_deploy_no_changes_no_writes() {
             sha1_hex(body)
         ))
         .create();
-    // No upload/delete mocks: any call would 501 from mockito, failing the run.
+    // No upload/delete mocks: any call would 501 from mockito, failing the
+    // run.
     let config = common::config_file("apikeyvalue", local.path());
 
     let mut cmd = common::command();
@@ -151,9 +152,9 @@ fn test_deploy_no_changes_no_writes() {
 
 #[test]
 fn test_deploy_ignore_errors_continues_to_next_site_after_list_failure() {
-    // Two sites: "broken.com" whose /list call fails, and "ok.com" whose /list
-    // succeeds. With --ignore-errors, the failure on broken.com must not abort the
-    // whole run — ok.com should still get deployed.
+    // Two sites: "broken.com" whose /list call fails, and "ok.com" whose
+    // /list succeeds. With --ignore-errors, the failure on broken.com must
+    // not abort the whole run — ok.com should still get deployed.
     let broken_dir = tempfile::tempdir().unwrap();
     fs::write(broken_dir.path().join("whatever.txt"), b"content\n").unwrap();
 
@@ -210,8 +211,9 @@ fn test_deploy_ignore_errors_continues_to_next_site_after_list_failure() {
 
 #[test]
 fn test_deploy_ignore_errors_continues_after_action_failure() {
-    // A single site whose upload action fails. With --ignore-errors, the failed
-    // action must be logged and skipped instead of aborting the deploy.
+    // A single site whose upload action fails. With --ignore-errors, the
+    // failed action must be logged and skipped instead of aborting the
+    // deploy.
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("new.txt"), b"brand new file\n").unwrap();
 
@@ -248,8 +250,8 @@ fn test_deploy_ignore_errors_continues_after_action_failure() {
 
 #[test]
 fn test_deploy_without_ignore_errors_aborts_on_action_failure() {
-    // Same setup as above, but without --ignore-errors: the failed upload must
-    // abort the deploy with a non-zero exit code.
+    // Same setup as above, but without --ignore-errors: the failed upload
+    // must abort the deploy with a non-zero exit code.
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("new.txt"), b"brand new file\n").unwrap();
 

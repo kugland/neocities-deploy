@@ -1,20 +1,20 @@
-////////       This file is part of the source code for neocities-deploy, a command-       ////////
-////////       line tool for deploying your Neocities site.                                ////////
-////////                                                                                   ////////
-////////                       Copyright © 2024–2026   André Kugland                       ////////
-////////                                                                                   ////////
-////////       This program is free software: you can redistribute it and/or modify        ////////
-////////       it under the terms of the GNU General Public License as published by        ////////
-////////       the Free Software Foundation, either version 3 of the License, or           ////////
-////////       (at your option) any later version.                                         ////////
-////////                                                                                   ////////
-////////       This program is distributed in the hope that it will be useful,             ////////
-////////       but WITHOUT ANY WARRANTY; without even the implied warranty of              ////////
-////////       MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the                ////////
-////////       GNU General Public License for more details.                                ////////
-////////                                                                                   ////////
-////////       You should have received a copy of the GNU General Public License           ////////
-////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
+//  This file is part of the source code for neocities-deploy, a command-  //
+//  line tool for deploying your Neocities site.                           //
+//                                                                         //
+//  Copyright © 2024–2026 André Kugland                                    //
+//                                                                         //
+//  This program is free software: you can redistribute it and/or modify   //
+//  it under the terms of the GNU General Public License as published by   //
+//  the Free Software Foundation, either version 3 of the License, or      //
+//  (at your option) any later version.                                    //
+//                                                                         //
+//  This program is distributed in the hope that it will be useful,        //
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of         //
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the           //
+//  GNU General Public License for more details.                           //
+//                                                                         //
+//  You should have received a copy of the GNU General Public License      //
+//  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use crate::trees::Entry;
 use crate::{
@@ -100,8 +100,9 @@ impl Action {
 
     /// Compare two file trees and create a strategy to deploy them.
     ///
-    /// **Note:** This function assumes that the two trees are sorted by path. Both `local_tree`
-    /// and `remote_tree` return sorted trees, so this should be a safe assumption.
+    /// **Note:** This function assumes that the two trees are sorted by path.
+    /// Both `local_tree` and `remote_tree` return sorted trees, so this
+    /// should be a safe assumption.
     fn make_strategy(local: Vec<Entry>, remote: Vec<Entry>) -> Vec<Action> {
         use Action::*;
 
@@ -113,13 +114,16 @@ impl Action {
                 Left(l) if l.is_file() => vec![Upload(l)],
                 // Local is a directory, remote has no entry: do nothing.
                 Left(_) => vec![],
-                // Local has no entry, remote is either a file or a directory: delete remote.
+                // Local has no entry, remote is either a file or a directory:
+                // delete remote.
                 Right(r) => vec![DeleteRemote(r)],
-                // Now for the cases where we have both local and remote entries:
+                // Now for the cases where we have both local and remote
+                // entries:
                 Both(l, r) => match (l.is_file(), r.is_file(), l.is_same(&r)) {
                     // Remote is a file, local is a directory: delete remote.
                     (false, true, _) => vec![DeleteRemote(r)],
-                    // Local is a file, remote is a directory: delete remote, upload.
+                    // Local is a file, remote is a directory: delete remote,
+                    // upload.
                     (true, false, _) => vec![DeleteRemote(r), Upload(l)],
                     // Both are files, but different: upload.
                     (true, true, false) => vec![Upload(l)],
@@ -128,9 +132,9 @@ impl Action {
                 },
             })
             .fold(Vec::new(), |mut acc, action| {
-                // After the deletion of a directory, skip the deletion of its children; otherwise,
-                // we would get errors because the children would already be gone when we try to
-                // delete them.
+                // After the deletion of a directory, skip the deletion of its
+                // children; otherwise, we would get errors because the
+                // children would already be gone when we try to delete them.
                 match (acc.last(), &action) {
                     (Some(DeleteRemote(last)), DeleteRemote(cur))
                         if cur.path.starts_with(&format!("{}/", last.path)) => {}
@@ -251,8 +255,8 @@ mod tests {
             file("subdir/a.txt", "h1"),
             file("subdir/nested/b.txt", "h2"),
         ];
-        // Local empty: subdir, subdir/a.txt, subdir/nested/b.txt all marked for deletion,
-        // but only the parent delete should remain.
+        // Local empty: subdir, subdir/a.txt, subdir/nested/b.txt all marked
+        // for deletion, but only the parent delete should remain.
         assert_eq!(
             Action::make_strategy(vec![], remote.clone()),
             vec![Action::DeleteRemote(remote[0].clone())]

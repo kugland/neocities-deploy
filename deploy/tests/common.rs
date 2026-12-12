@@ -1,20 +1,20 @@
-////////       This file is part of the source code for neocities-deploy, a command-       ////////
-////////       line tool for deploying your Neocities site.                                ////////
-////////                                                                                   ////////
-////////                       Copyright © 2024–2026   André Kugland                       ////////
-////////                                                                                   ////////
-////////       This program is free software: you can redistribute it and/or modify        ////////
-////////       it under the terms of the GNU General Public License as published by        ////////
-////////       the Free Software Foundation, either version 3 of the License, or           ////////
-////////       (at your option) any later version.                                         ////////
-////////                                                                                   ////////
-////////       This program is distributed in the hope that it will be useful,             ////////
-////////       but WITHOUT ANY WARRANTY; without even the implied warranty of              ////////
-////////       MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the                ////////
-////////       GNU General Public License for more details.                                ////////
-////////                                                                                   ////////
-////////       You should have received a copy of the GNU General Public License           ////////
-////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
+//  This file is part of the source code for neocities-deploy, a command-  //
+//  line tool for deploying your Neocities site.                           //
+//                                                                         //
+//  Copyright © 2024–2026 André Kugland                                    //
+//                                                                         //
+//  This program is free software: you can redistribute it and/or modify   //
+//  it under the terms of the GNU General Public License as published by   //
+//  the Free Software Foundation, either version 3 of the License, or      //
+//  (at your option) any later version.                                    //
+//                                                                         //
+//  This program is distributed in the hope that it will be useful,        //
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of         //
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the           //
+//  GNU General Public License for more details.                           //
+//                                                                         //
+//  You should have received a copy of the GNU General Public License      //
+//  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 #![allow(dead_code)]
 
@@ -22,21 +22,24 @@ use assert_cmd::Command;
 use std::{io::Write, path::Path};
 use tempfile::NamedTempFile;
 
-/// Command running the `neocities-deploy` binary with a controlled environment.
+/// Command running the `neocities-deploy` binary with a controlled
+/// environment.
 ///
-/// `RUST_LOG` is removed so the binary uses its own default log filter regardless of what the
-/// test runner inherited (e.g. Nix exports `RUST_LOG=""`, which would silence `-v` output).
+/// `RUST_LOG` is removed so the binary uses its own default log filter
+/// regardless of what the test runner inherited (e.g. Nix exports
+/// `RUST_LOG=""`, which would silence `-v` output).
 ///
-/// Uses `Command::cargo_bin`, not the `cargo_bin_cmd!` macro: only the former runs the binary
-/// through `CARGO_TARGET_<TRIPLE>_RUNNER`, which `cross` relies on (QEMU) to execute
-/// cross-compiled binaries in CI.
+/// Uses `Command::cargo_bin`, not the `cargo_bin_cmd!` macro: only the former
+/// runs the binary through `CARGO_TARGET_<TRIPLE>_RUNNER`, which `cross`
+/// relies on (QEMU) to execute cross-compiled binaries in CI.
 pub fn command() -> Command {
     let mut cmd = Command::cargo_bin("neocities-deploy").unwrap();
     cmd.env_remove("RUST_LOG");
     cmd
 }
 
-/// Build a single-site config file. Kept for backward compatibility with existing tests.
+/// Build a single-site config file. Kept for backward compatibility with
+/// existing tests.
 pub fn config_file(auth: &str, path: impl AsRef<Path>) -> NamedTempFile {
     config_file_multi(&[("lorem.com", auth, path.as_ref())])
 }

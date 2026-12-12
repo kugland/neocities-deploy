@@ -1,20 +1,20 @@
-////////       This file is part of the source code for neocities-deploy, a command-       ////////
-////////       line tool for deploying your Neocities site.                                ////////
-////////                                                                                   ////////
-////////                       Copyright © 2024–2026   André Kugland                       ////////
-////////                                                                                   ////////
-////////       This program is free software: you can redistribute it and/or modify        ////////
-////////       it under the terms of the GNU General Public License as published by        ////////
-////////       the Free Software Foundation, either version 3 of the License, or           ////////
-////////       (at your option) any later version.                                         ////////
-////////                                                                                   ////////
-////////       This program is distributed in the hope that it will be useful,             ////////
-////////       but WITHOUT ANY WARRANTY; without even the implied warranty of              ////////
-////////       MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the                ////////
-////////       GNU General Public License for more details.                                ////////
-////////                                                                                   ////////
-////////       You should have received a copy of the GNU General Public License           ////////
-////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
+//  This file is part of the source code for neocities-deploy, a command-  //
+//  line tool for deploying your Neocities site.                           //
+//                                                                         //
+//  Copyright © 2024–2026 André Kugland                                    //
+//                                                                         //
+//  This program is free software: you can redistribute it and/or modify   //
+//  it under the terms of the GNU General Public License as published by   //
+//  the Free Software Foundation, either version 3 of the License, or      //
+//  (at your option) any later version.                                    //
+//                                                                         //
+//  This program is distributed in the hope that it will be useful,        //
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of         //
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the           //
+//  GNU General Public License for more details.                           //
+//                                                                         //
+//  You should have received a copy of the GNU General Public License      //
+//  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use crate::params::{Config, Params, Site};
 use anyhow::Result;
@@ -36,7 +36,8 @@ pub fn config(params: &Params) -> Result<()> {
     Ok(())
 }
 
-/// Prompt the user for the login credentials, log in and build a preliminary [`Site`] object.
+/// Prompt the user for the login credentials, log in and build a preliminary
+/// [`Site`] object.
 fn login(api_url: Option<&str>) -> Result<(String, Site)> {
     let mut username = String::new();
     let mut proxy = String::new();
@@ -104,7 +105,8 @@ fn other_options(name: String, site: Site) -> Result<(String, Site)> {
 
 /// Save the site to the configuration file.
 ///
-/// * If the site already exists, we'll ask the user if he wants to replace it.
+/// * If the site already exists, we'll ask the user if he wants to replace
+///   it.
 /// * If the configuration file does not exist, it will be created.
 fn save_site(config_file: impl Into<PathBuf>, name: String, site: Site) -> Result<()> {
     let config_file = config_file.into();

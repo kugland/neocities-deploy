@@ -1,28 +1,30 @@
-////////       This file is part of the source code for neocities-client, a Rust           ////////
-////////       library for interacting with the https://neocities.org/ API.                ////////
-////////                                                                                   ////////
-////////                       Copyright © 2024–2026   André Kugland                       ////////
-////////                                                                                   ////////
-////////       This program is free software: you can redistribute it and/or modify        ////////
-////////       it under the terms of the GNU General Public License as published by        ////////
-////////       the Free Software Foundation, either version 3 of the License, or           ////////
-////////       (at your option) any later version.                                         ////////
-////////                                                                                   ////////
-////////       This program is distributed in the hope that it will be useful,             ////////
-////////       but WITHOUT ANY WARRANTY; without even the implied warranty of              ////////
-////////       MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the                ////////
-////////       GNU General Public License for more details.                                ////////
-////////                                                                                   ////////
-////////       You should have received a copy of the GNU General Public License           ////////
-////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
+//  This file is part of the source code for neocities-client, a Rust      //
+//  library for interacting with the https://neocities.org/ API.           //
+//                                                                         //
+//  Copyright © 2024–2026 André Kugland                                    //
+//                                                                         //
+//  This program is free software: you can redistribute it and/or modify   //
+//  it under the terms of the GNU General Public License as published by   //
+//  the Free Software Foundation, either version 3 of the License, or      //
+//  (at your option) any later version.                                    //
+//                                                                         //
+//  This program is distributed in the hope that it will be useful,        //
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of         //
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the           //
+//  GNU General Public License for more details.                           //
+//                                                                         //
+//  You should have received a copy of the GNU General Public License      //
+//  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-//! This module contains the `Auth` enum, which represents an authentication method for the API.
+//! This module contains the `Auth` enum, which represents an authentication
+//! method for the API.
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 
-/// Authentication method for the API, either a username/password pair or an API key.
+/// Authentication method for the API, either a username/password pair or an
+/// API key.
 ///
 /// ```
 /// # use neocities_client::Auth;
@@ -39,7 +41,8 @@ pub enum Auth {
 }
 
 impl Auth {
-    /// Generate the Authorization HTTP header value for this authentication method.
+    /// Generate the Authorization HTTP header value for this authentication
+    /// method.
     pub fn header(&self) -> String {
         match self {
             Auth::Credentials(user, pass) => {

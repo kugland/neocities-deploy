@@ -1,20 +1,20 @@
-////////       This file is part of the source code for neocities-deploy, a command-       ////////
-////////       line tool for deploying your Neocities site.                                ////////
-////////                                                                                   ////////
-////////                       Copyright © 2024–2026   André Kugland                       ////////
-////////                                                                                   ////////
-////////       This program is free software: you can redistribute it and/or modify        ////////
-////////       it under the terms of the GNU General Public License as published by        ////////
-////////       the Free Software Foundation, either version 3 of the License, or           ////////
-////////       (at your option) any later version.                                         ////////
-////////                                                                                   ////////
-////////       This program is distributed in the hope that it will be useful,             ////////
-////////       but WITHOUT ANY WARRANTY; without even the implied warranty of              ////////
-////////       MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the                ////////
-////////       GNU General Public License for more details.                                ////////
-////////                                                                                   ////////
-////////       You should have received a copy of the GNU General Public License           ////////
-////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
+//  This file is part of the source code for neocities-deploy, a command-  //
+//  line tool for deploying your Neocities site.                           //
+//                                                                         //
+//  Copyright © 2024–2026 André Kugland                                    //
+//                                                                         //
+//  This program is free software: you can redistribute it and/or modify   //
+//  it under the terms of the GNU General Public License as published by   //
+//  the Free Software Foundation, either version 3 of the License, or      //
+//  (at your option) any later version.                                    //
+//                                                                         //
+//  This program is distributed in the hope that it will be useful,        //
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of         //
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the           //
+//  GNU General Public License for more details.                           //
+//                                                                         //
+//  You should have received a copy of the GNU General Public License      //
+//  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use anyhow::{Result, anyhow};
 use itertools::Itertools;
@@ -94,10 +94,11 @@ impl Entry {
 
 // Conversion of API’s `ListEntry` to `Entry`.
 //
-// This is fallible rather than an `expect`-ing `From` impl: `size`/`sha1_hash` come straight off
-// the network, and the API's own contract only promises they're present for non-directory
-// entries (see `ListEntry`'s docs), so a malformed or unexpected response must surface as an
-// error instead of panicking the whole process.
+// This is fallible rather than an `expect`-ing `From` impl:
+// `size`/`sha1_hash` come straight off the network, and the API's own
+// contract only promises they're present for non-directory entries (see
+// `ListEntry`'s docs), so a malformed or unexpected response must surface as
+// an error instead of panicking the whole process.
 impl TryFrom<&ListEntry> for Entry {
     type Error = anyhow::Error;
 

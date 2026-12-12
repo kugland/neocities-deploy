@@ -1,22 +1,23 @@
-////////       This file is part of the source code for neocities-deploy, a command-       ////////
-////////       line tool for deploying your Neocities site.                                ////////
-////////                                                                                   ////////
-////////                       Copyright © 2024–2026   André Kugland                       ////////
-////////                                                                                   ////////
-////////       This program is free software: you can redistribute it and/or modify        ////////
-////////       it under the terms of the GNU General Public License as published by        ////////
-////////       the Free Software Foundation, either version 3 of the License, or           ////////
-////////       (at your option) any later version.                                         ////////
-////////                                                                                   ////////
-////////       This program is distributed in the hope that it will be useful,             ////////
-////////       but WITHOUT ANY WARRANTY; without even the implied warranty of              ////////
-////////       MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the                ////////
-////////       GNU General Public License for more details.                                ////////
-////////                                                                                   ////////
-////////       You should have received a copy of the GNU General Public License           ////////
-////////       along with this program. If not, see https://www.gnu.org/licenses/.         ////////
+//  This file is part of the source code for neocities-deploy, a command-  //
+//  line tool for deploying your Neocities site.                           //
+//                                                                         //
+//  Copyright © 2024–2026 André Kugland                                    //
+//                                                                         //
+//  This program is free software: you can redistribute it and/or modify   //
+//  it under the terms of the GNU General Public License as published by   //
+//  the Free Software Foundation, either version 3 of the License, or      //
+//  (at your option) any later version.                                    //
+//                                                                         //
+//  This program is distributed in the hope that it will be useful,        //
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of         //
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the           //
+//  GNU General Public License for more details.                           //
+//                                                                         //
+//  You should have received a copy of the GNU General Public License      //
+//  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-//! The params module unifies command-line arguments and configuration file handling.
+//! The params module unifies command-line arguments and configuration file
+//! handling.
 
 use anyhow::{Result, anyhow};
 use clap::{ArgAction::Count, Parser};
@@ -76,7 +77,8 @@ impl Params {
             .unwrap_or_else(Config::default_config_file)
     }
 
-    /// Load configuration from configuration file specified in the command line.
+    /// Load configuration from configuration file specified in the command
+    /// line.
     pub fn config(&self) -> Result<Config> {
         Config::load(self.config_file())
     }
@@ -98,8 +100,8 @@ impl Params {
         }
     }
 
-    /// Get the sites to work with, as specified in the command line or all the available sites
-    /// if none is specified.
+    /// Get the sites to work with, as specified in the command line or all
+    /// the available sites if none is specified.
     pub fn sites(&self) -> Result<Vec<(String, Site)>> {
         let config = self.config().unwrap_or_default();
 
@@ -158,8 +160,8 @@ impl Config {
 
     /// Save the configuration to a file.
     ///
-    /// When the file does not exist, it will be created; if parent directories do not exist, they
-    /// will be created as well.
+    /// When the file does not exist, it will be created; if parent
+    /// directories do not exist, they will be created as well.
     pub fn save(&self, path: impl Into<PathBuf>) -> Result<()> {
         let path = path.into();
         log::debug!("Saving configuration to {:?}", path);
@@ -217,9 +219,10 @@ impl Site {
     }
 }
 
-/// Parse the `--api-url` value: an `https` URL, or an `http` URL on a loopback host (so
-/// credentials never cross the network unencrypted). Trailing slashes are removed, since the
-/// client appends `/<endpoint>` itself.
+/// Parse the `--api-url` value: an `https` URL, or an `http` URL on a
+/// loopback host (so credentials never cross the network unencrypted).
+/// Trailing slashes are removed, since the client appends `/<endpoint>`
+/// itself.
 fn parse_api_url(url: &str) -> Result<String, String> {
     let parsed = Url::parse(url).map_err(|e| e.to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
@@ -234,7 +237,8 @@ fn parse_api_url(url: &str) -> Result<String, String> {
     Ok(url.trim_end_matches('/').to_owned())
 }
 
-/// Whether `url` is an `http(s)` URL whose host is a loopback address or `localhost`.
+/// Whether `url` is an `http(s)` URL whose host is a loopback address or
+/// `localhost`.
 fn is_loopback_url(url: &str) -> bool {
     let Ok(url) = Url::parse(url) else {
         return false;
