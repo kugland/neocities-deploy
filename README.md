@@ -106,9 +106,10 @@ proxy = "http://localhost:8081"
 contains a colon, it’s assumed to be a username:password pair.
 
 * Whether the account is free or paid is detected automatically on every
-deploy, and files with extensions not allowed in free accounts are ignored
-for free accounts. The old `free_account` key is deprecated and ignored; a
-warning is shown if it is present.
+deploy. For free accounts, local files of types that free accounts can't
+upload are skipped with a warning; copies of them already on the site are
+left untouched, not deleted. The old `free_account` key is deprecated and
+ignored; a warning is shown if it is present.
 
 ## .neocitiesignore
 

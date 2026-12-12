@@ -60,10 +60,10 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     }
     let client = site.build_client(params.api_url.as_deref())?;
     let supporter = client.info()?.supporter;
-    let local = trees::local_tree(&site.path, supporter)?;
+    let local = trees::local_tree(&site.path)?;
     let list = client.list()?;
     let remote = trees::remote_tree(&list)?;
-    for action in Action::make_strategy(local, remote) {
+    for action in Action::make_strategy(local, remote, supporter) {
         action.apply(&client).or_else(|e| {
             if params.ignore_errors {
                 log::error!("{}", e);
@@ -110,13 +110,28 @@ impl Action {
     /// **Note:** This function assumes that the two trees are sorted by path.
     /// Both `local_tree` and `remote_tree` return sorted trees, so this
     /// should be a safe assumption.
-    fn make_strategy(local: Vec<Entry>, remote: Vec<Entry>) -> Vec<Action> {
+    ///
+    /// Unless `supporter` is true, local files of types free accounts can't
+    /// host are skipped: they are not uploaded, and since they still exist
+    /// locally, any remote entry at the same path is left untouched.
+    fn make_strategy(local: Vec<Entry>, remote: Vec<Entry>, supporter: bool) -> Vec<Action> {
         use Action::*;
+
+        let skip = |path: &String| {
+            let skip = !Client::has_allowed_extension(!supporter, path);
+            if skip {
+                log::warn!("Skipping {path:?}: free accounts can't upload this type of file");
+            }
+            skip
+        };
 
         local
             .into_iter()
             .merge_join_by(remote, |a, b| a.path.cmp(&b.path))
             .flat_map(|pair| match pair {
+                // Local file the account can't host: leave it and any remote
+                // entry at its path alone.
+                Left(l) | Both(l, _) if l.is_file() && skip(&l.path) => vec![],
                 // Local is a file, remote has no entry: upload.
                 Left(l) if l.is_file() => vec![Upload(l)],
                 // Local is a directory, remote has no entry: do nothing.
@@ -179,14 +194,14 @@ mod tests {
 
     #[test]
     fn strategy_empty() {
-        assert_eq!(Action::make_strategy(vec![], vec![]), vec![]);
+        assert_eq!(Action::make_strategy(vec![], vec![], true), vec![]);
     }
 
     #[test]
     fn strategy_local_only_file() {
         let local = vec![file("a.txt", "h1")];
         assert_eq!(
-            Action::make_strategy(local.clone(), vec![]),
+            Action::make_strategy(local.clone(), vec![], true),
             vec![Action::Upload(local[0].clone())]
         );
     }
@@ -194,14 +209,14 @@ mod tests {
     #[test]
     fn strategy_local_only_dir_does_nothing() {
         let local = vec![dir("subdir")];
-        assert_eq!(Action::make_strategy(local, vec![]), vec![]);
+        assert_eq!(Action::make_strategy(local, vec![], true), vec![]);
     }
 
     #[test]
     fn strategy_remote_only_file() {
         let remote = vec![file("a.txt", "h1")];
         assert_eq!(
-            Action::make_strategy(vec![], remote.clone()),
+            Action::make_strategy(vec![], remote.clone(), true),
             vec![Action::DeleteRemote(remote[0].clone())]
         );
     }
@@ -210,7 +225,7 @@ mod tests {
     fn strategy_remote_only_dir() {
         let remote = vec![dir("subdir")];
         assert_eq!(
-            Action::make_strategy(vec![], remote.clone()),
+            Action::make_strategy(vec![], remote.clone(), true),
             vec![Action::DeleteRemote(remote[0].clone())]
         );
     }
@@ -219,7 +234,7 @@ mod tests {
     fn strategy_same_file_no_action() {
         let local = vec![file("a.txt", "h1")];
         let remote = vec![file("a.txt", "h1")];
-        assert_eq!(Action::make_strategy(local, remote), vec![]);
+        assert_eq!(Action::make_strategy(local, remote, true), vec![]);
     }
 
     #[test]
@@ -227,7 +242,7 @@ mod tests {
         let local = vec![file("a.txt", "h1")];
         let remote = vec![file("a.txt", "h2")];
         assert_eq!(
-            Action::make_strategy(local.clone(), remote),
+            Action::make_strategy(local.clone(), remote, true),
             vec![Action::Upload(local[0].clone())]
         );
     }
@@ -237,7 +252,7 @@ mod tests {
         let local = vec![file("x", "h1")];
         let remote = vec![dir("x")];
         assert_eq!(
-            Action::make_strategy(local.clone(), remote.clone()),
+            Action::make_strategy(local.clone(), remote.clone(), true),
             vec![
                 Action::DeleteRemote(remote[0].clone()),
                 Action::Upload(local[0].clone()),
@@ -250,7 +265,7 @@ mod tests {
         let local = vec![dir("x")];
         let remote = vec![file("x", "h1")];
         assert_eq!(
-            Action::make_strategy(local, remote.clone()),
+            Action::make_strategy(local, remote.clone(), true),
             vec![Action::DeleteRemote(remote[0].clone())]
         );
     }
@@ -265,7 +280,7 @@ mod tests {
         // Local empty: subdir, subdir/a.txt, subdir/nested/b.txt all marked
         // for deletion, but only the parent delete should remain.
         assert_eq!(
-            Action::make_strategy(vec![], remote.clone()),
+            Action::make_strategy(vec![], remote.clone(), true),
             vec![Action::DeleteRemote(remote[0].clone())]
         );
     }
@@ -275,7 +290,7 @@ mod tests {
         // "foo" then "foobar" — NOT a child, must not be suppressed.
         let remote = vec![dir("foo"), file("foobar", "h1")];
         assert_eq!(
-            Action::make_strategy(vec![], remote.clone()),
+            Action::make_strategy(vec![], remote.clone(), true),
             vec![
                 Action::DeleteRemote(remote[0].clone()),
                 Action::DeleteRemote(remote[1].clone()),
@@ -305,7 +320,42 @@ mod tests {
             Action::Upload(local[1].clone()),        // modified.txt
             Action::Upload(local[2].clone()),        // new.txt
         ];
-        assert_eq!(Action::make_strategy(local, remote), expected);
+        assert_eq!(Action::make_strategy(local, remote, true), expected);
+    }
+
+    #[test]
+    fn strategy_free_account_skips_disallowed_local_file() {
+        let local = vec![file("prog.exe", "h1"), file("ok.txt", "h2")];
+        assert_eq!(
+            Action::make_strategy(local.clone(), vec![], false),
+            vec![Action::Upload(local[1].clone())]
+        );
+    }
+
+    #[test]
+    fn strategy_supporter_uploads_disallowed_local_file() {
+        let local = vec![file("prog.exe", "h1")];
+        assert_eq!(
+            Action::make_strategy(local.clone(), vec![], true),
+            vec![Action::Upload(local[0].clone())]
+        );
+    }
+
+    #[test]
+    fn strategy_free_account_keeps_remote_copies_of_skipped_files() {
+        // Skipped files still exist locally, so their remote copies (even
+        // outdated ones) must stay; files that are really gone locally must
+        // still be deleted.
+        let local = vec![file("LICENSE", "h_new"), file("prog.exe", "h_exe")];
+        let remote = vec![
+            file("LICENSE", "h_old"),
+            file("gone.txt", "h_gone"),
+            file("prog.exe", "h_exe"),
+        ];
+        assert_eq!(
+            Action::make_strategy(local, remote.clone(), false),
+            vec![Action::DeleteRemote(remote[1].clone())]
+        );
     }
 
     #[test]

@@ -373,6 +373,79 @@ fn test_deploy_free_account_skips_disallowed_extensions() {
 }
 
 #[test]
+fn test_deploy_free_account_keeps_remote_copies_of_skipped_files() {
+    // A free account whose site already hosts files the client won't upload
+    // (e.g. uploaded while the account was a supporter). They still exist
+    // locally, so they must not be deleted remotely; a file that is really
+    // gone locally must still be deleted.
+    let local = tempfile::tempdir().unwrap();
+    let exe = b"binary file\n";
+    let license = b"license text\n";
+    fs::write(local.path().join("prog.exe"), exe).unwrap();
+    fs::write(local.path().join("LICENSE"), license).unwrap();
+
+    let mut server = Server::new();
+    let info = common::mock_info(&mut server, false);
+    let entry = |path: &str, sha: &str| {
+        format!(
+            r#"{{ "path": "{path}", "is_directory": false, "size": 1,
+                  "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                  "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                  "sha1_hash": "{sha}" }}"#
+        )
+    };
+    let list = server
+        .mock("GET", "/list")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(format!(
+            r#"{{"result":"success","files":[{},{},{}]}}"#,
+            entry("LICENSE", &sha1_hex(b"old license\n")),
+            entry("gone.txt", "00000000000000000000000000000000deadbeef"),
+            entry("prog.exe", &sha1_hex(exe)),
+        ))
+        .create();
+    let delete_gone = server
+        .mock("POST", "/delete")
+        .match_body(Matcher::UrlEncoded(
+            "filenames[]".to_owned(),
+            "gone.txt".to_owned(),
+        ))
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","message":"deleted"}"#)
+        .expect(1)
+        .create();
+    // Any other delete or upload hits no mock and fails the deploy; these
+    // mocks only make the failure point at the culprit.
+    let delete_skipped = server
+        .mock("POST", "/delete")
+        .match_body(Matcher::Regex("prog\\.exe|LICENSE".to_owned()))
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","message":"deleted"}"#)
+        .expect(0)
+        .create();
+
+    let config = common::config_file("apikeyvalue", local.path());
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("deploy")
+        .arg("--config")
+        .arg(config.path());
+    let output = cmd.assert().success().get_output().clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    info.assert();
+    list.assert();
+    delete_gone.assert();
+    delete_skipped.assert();
+    assert!(stderr.contains("Skipping \"prog.exe\""), "{stderr}");
+    assert!(stderr.contains("Skipping \"LICENSE\""), "{stderr}");
+}
+
+#[test]
 fn test_deploy_supporter_uploads_all_extensions() {
     let stderr = deploy_txt_and_exe(true, "", true);
     assert!(!stderr.contains("Skipping"), "{stderr}");

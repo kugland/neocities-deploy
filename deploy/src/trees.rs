@@ -18,7 +18,7 @@
 
 use anyhow::{Result, anyhow};
 use itertools::Itertools;
-use neocities_client::{Client, response::ListEntry};
+use neocities_client::response::ListEntry;
 use sha1::{Digest, Sha1};
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
@@ -132,10 +132,7 @@ pub fn remote_tree(list: &[ListEntry]) -> Result<Vec<Entry>> {
 }
 
 /// Create a local file tree from a path.
-///
-/// Unless `supporter` is true, files whose extension is not allowed for free
-/// accounts are left out of the tree, and a warning is logged for each one.
-pub fn local_tree(root: impl Into<PathBuf>, supporter: bool) -> Result<Vec<Entry>> {
+pub fn local_tree(root: impl Into<PathBuf>) -> Result<Vec<Entry>> {
     let root = root.into().canonicalize()?;
 
     let walk = ignore::WalkBuilder::new(&root)
@@ -152,16 +149,6 @@ pub fn local_tree(root: impl Into<PathBuf>, supporter: bool) -> Result<Vec<Entry
         .map(|e| Entry::local(&root, &e?))
         .filter_ok(|e| !e.path.is_empty())
         .filter_ok(|e| !e.local_path.as_ref().unwrap().ends_with(NEOCITIES_IGNORE))
-        .filter_ok(|e| {
-            let allowed = !e.is_file() || Client::has_allowed_extension(!supporter, &e.path);
-            if !allowed {
-                log::warn!(
-                    "Skipping {:?}: its extension is not allowed for free accounts",
-                    e.path
-                );
-            }
-            allowed
-        })
         .try_collect()?;
 
     tree.sort_by(|a, b| a.path.cmp(&b.path));
@@ -198,7 +185,7 @@ mod tests {
     #[test]
     fn test_local_tree() {
         let root = create_local_tree();
-        let tree = local_tree(root.path(), true).unwrap();
+        let tree = local_tree(root.path()).unwrap();
         assert_equal(
             tree.iter().map(|e| &e.path),
             ["empty", "hello", "hello.txt", "subdir", "subdir/goodbye"],
@@ -223,17 +210,6 @@ mod tests {
             ["empty", "hello", "hello.txt", "subdir", "subdir/goodbye"]
                 .iter()
                 .map(|e| root.path().canonicalize().unwrap().join(e)),
-        );
-        root.close().unwrap();
-    }
-
-    #[test]
-    fn test_local_tree_non_supporter() {
-        let root = create_local_tree();
-        let tree = local_tree(root.path(), false).unwrap();
-        assert_equal(
-            tree.iter().map(|e| e.path.clone()),
-            ["empty", "hello.txt", "subdir"],
         );
         root.close().unwrap();
     }
