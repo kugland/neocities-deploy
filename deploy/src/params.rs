@@ -141,7 +141,9 @@ pub struct Site {
     pub auth: Auth,
     /// Deprecated and ignored: whether the account is free or paid is now
     /// detected automatically. Kept so that old configuration files still
-    /// load; a warning is logged when it is present.
+    /// load; a warning is logged when it is present. Never written back, so
+    /// saving the configuration removes it.
+    #[serde(skip_serializing)]
     pub free_account: Option<bool>,
     /// Path to the local directory.
     pub path: String,
@@ -298,6 +300,26 @@ mod tests {
         assert!(path.exists());
         let saved_config = Config::load(&path).unwrap();
         assert_eq!(config, saved_config);
+    }
+
+    #[test]
+    fn test_save_drops_deprecated_free_account() {
+        let mut config = Config::default();
+        config.insert_site(
+            "lorem.com".to_owned(),
+            Site {
+                free_account: Some(true),
+                ..make_site(None)
+            },
+        );
+
+        let tmpdir = tempfile::tempdir().unwrap();
+        let path = tmpdir.path().join("config.toml");
+        config.save(&path).unwrap();
+
+        assert!(!fs::read_to_string(&path).unwrap().contains("free_account"));
+        let saved = Config::load(&path).unwrap();
+        assert_eq!(saved.sites["lorem.com"].free_account, None);
     }
 
     fn make_site(proxy: Option<&str>) -> Site {
