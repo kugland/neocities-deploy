@@ -49,7 +49,6 @@ pub struct Info {
     /// IPFS archiving has been removed from Neocities and the server no
     /// longer sends this field, so it is always `None`.
     #[deprecated(note = "the Neocities API no longer returns this field")]
-    #[serde(default)]
     pub latest_ipfs_hash: Option<String>,
 }
 
