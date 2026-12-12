@@ -50,8 +50,12 @@ pub enum Error {
 /// [`ErrorKind::Status`] is not returned as part of a JSON response body, but
 /// is instead generated when the server returns a 4xx or 5xx status code and
 /// we can't parse the response as JSON.
+///
+/// The server checks every file of an upload before storing any, so an upload
+/// error means none of the files in that request were stored.
 #[derive(Display, FromStr, Debug, PartialEq)]
 #[display(style = "snake_case")]
+#[non_exhaustive]
 pub enum ErrorKind {
     /// The site you asked for doesn't exist.
     SiteNotFound,
@@ -61,13 +65,36 @@ pub enum ErrorKind {
     CannotDeleteIndex,
     /// You tried to delete `/`.
     CannotDeleteSiteDirectory,
-    /// You tried to delete a file that doesn't exist.
+    /// You tried to delete a file that doesn't exist, or to upload no files.
     MissingFiles,
-    /// You tried to upload a file with a prohibited extension.
+    /// A free site tried to upload a file type it can't host.
+    ///
+    /// The server decides by the file's extension and detected content type
+    /// (text and JSON are accepted whatever the extension). It also sends
+    /// this error, with the same message, for files its virus scanner flags.
+    /// Supporter sites never get this error.
     InvalidFileType,
     /// You tried to upload a file whose path is not valid (for instance, one
     /// containing control characters or backslashes).
     InvalidFilename,
+    /// The files of an upload don't fit in the site's remaining space.
+    TooLarge,
+    /// A single file of an upload is larger than the per-file limit (100 MB).
+    FileTooLarge,
+    /// The upload would exceed the site's maximum number of files.
+    TooManyFiles,
+    /// You tried to upload a file to a path where a directory exists.
+    DirectoryExists,
+    /// You tried to upload a file whose path is too long.
+    FilePathTooLong,
+    /// You tried to upload a file whose name is too long.
+    FileNameTooLong,
+    /// The server failed to store every file of an upload.
+    StoreFailed,
+    /// The logged-in site isn't allowed to change the site you asked for.
+    SiteNotAllowed,
+    /// Too many authentication attempts; try again later.
+    RateLimited,
     /// Server returned a 4xx/5xx status code and we couldn't parse the
     /// response as JSON.
     #[from_str(ignore)]
@@ -99,6 +126,15 @@ mod tests {
         assert_eq!(ErrorKind::MissingFiles.to_string(), "missing_files");
         assert_eq!(ErrorKind::InvalidFileType.to_string(), "invalid_file_type");
         assert_eq!(ErrorKind::InvalidFilename.to_string(), "invalid_filename");
+        assert_eq!(ErrorKind::TooLarge.to_string(), "too_large");
+        assert_eq!(ErrorKind::FileTooLarge.to_string(), "file_too_large");
+        assert_eq!(ErrorKind::TooManyFiles.to_string(), "too_many_files");
+        assert_eq!(ErrorKind::DirectoryExists.to_string(), "directory_exists");
+        assert_eq!(ErrorKind::FilePathTooLong.to_string(), "file_path_too_long");
+        assert_eq!(ErrorKind::FileNameTooLong.to_string(), "file_name_too_long");
+        assert_eq!(ErrorKind::StoreFailed.to_string(), "store_failed");
+        assert_eq!(ErrorKind::SiteNotAllowed.to_string(), "site_not_allowed");
+        assert_eq!(ErrorKind::RateLimited.to_string(), "rate_limited");
         assert_eq!(ErrorKind::Status.to_string(), "status");
         assert_eq!(ErrorKind::Unknown.to_string(), "unknown");
     }
@@ -113,6 +149,15 @@ mod tests {
             ErrorKind::MissingFiles,
             ErrorKind::InvalidFileType,
             ErrorKind::InvalidFilename,
+            ErrorKind::TooLarge,
+            ErrorKind::FileTooLarge,
+            ErrorKind::TooManyFiles,
+            ErrorKind::DirectoryExists,
+            ErrorKind::FilePathTooLong,
+            ErrorKind::FileNameTooLong,
+            ErrorKind::StoreFailed,
+            ErrorKind::SiteNotAllowed,
+            ErrorKind::RateLimited,
         ];
         for k in kinds {
             let s = k.to_string();
