@@ -132,6 +132,9 @@ pub fn remote_tree(list: &[ListEntry]) -> Result<Vec<Entry>> {
 }
 
 /// Create a local file tree from a path.
+///
+/// Unless `supporter` is true, files whose extension is not allowed for free
+/// accounts are left out of the tree, and a warning is logged for each one.
 pub fn local_tree(root: impl Into<PathBuf>, supporter: bool) -> Result<Vec<Entry>> {
     let root = root.into().canonicalize()?;
 
@@ -149,7 +152,16 @@ pub fn local_tree(root: impl Into<PathBuf>, supporter: bool) -> Result<Vec<Entry
         .map(|e| Entry::local(&root, &e?))
         .filter_ok(|e| !e.path.is_empty())
         .filter_ok(|e| !e.local_path.as_ref().unwrap().ends_with(NEOCITIES_IGNORE))
-        .filter_ok(|e| !e.is_file() || Client::has_allowed_extension(!supporter, &e.path))
+        .filter_ok(|e| {
+            let allowed = !e.is_file() || Client::has_allowed_extension(!supporter, &e.path);
+            if !allowed {
+                log::warn!(
+                    "Skipping {:?}: its extension is not allowed for free accounts",
+                    e.path
+                );
+            }
+            allowed
+        })
         .try_collect()?;
 
     tree.sort_by(|a, b| a.path.cmp(&b.path));

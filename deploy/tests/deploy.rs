@@ -367,11 +367,15 @@ fn deploy_txt_and_exe(supporter: bool, config_extra: &str, expect_exe: bool) -> 
 fn test_deploy_free_account_skips_disallowed_extensions() {
     let stderr = deploy_txt_and_exe(false, "", false);
     assert!(!stderr.contains("deprecated"), "{stderr}");
+    // The skipped file is reported, and the allowed one is not.
+    assert!(stderr.contains("Skipping \"prog.exe\""), "{stderr}");
+    assert!(!stderr.contains("Skipping \"ok.txt\""), "{stderr}");
 }
 
 #[test]
 fn test_deploy_supporter_uploads_all_extensions() {
-    deploy_txt_and_exe(true, "", true);
+    let stderr = deploy_txt_and_exe(true, "", true);
+    assert!(!stderr.contains("Skipping"), "{stderr}");
 }
 
 #[test]
