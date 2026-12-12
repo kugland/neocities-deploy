@@ -31,6 +31,14 @@ const DEFAULT_BASE_URL: &str = "https://neocities.org/api";
 /// Default user agent to use for the requests.
 const DEFAULT_USER_AGENT: &str = concat!("neocities_client/", env!("CARGO_PKG_VERSION"));
 
+/// Largest upload, in bytes, the server accepts (100 MB).
+///
+/// Mirrors `Site::MAX_FILE_SIZE` in `models/site.rb` of
+/// <https://github.com/neocities/neocities>. The server applies it to the
+/// total size of an upload request, not to each of its files, and answers
+/// [`ErrorKind::TooLarge`] when it's exceeded.
+pub const MAX_UPLOAD_SIZE: u64 = 100_000_000;
+
 /// List of file extensions allowed for free accounts.
 ///
 /// Mirrors `Site::VALID_EXTENSIONS` in `models/site.rb` of

@@ -77,9 +77,18 @@ pub enum ErrorKind {
     /// You tried to upload a file whose path is not valid (for instance, one
     /// containing control characters or backslashes).
     InvalidFilename,
-    /// The files of an upload don't fit in the site's remaining space.
+    /// An upload is larger than [`MAX_UPLOAD_SIZE`](crate::MAX_UPLOAD_SIZE),
+    /// or doesn't fit in the site's remaining space.
+    ///
+    /// The server checks this before it checks the files' types, so an
+    /// oversize file of a type free sites can't host gets this error, not
+    /// [`ErrorKind::InvalidFileType`].
     TooLarge,
-    /// A single file of an upload is larger than the per-file limit (100 MB).
+    /// A single file of an upload is too large.
+    ///
+    /// The server has this error, but can't currently send it: it checks the
+    /// total size of the upload first, with the same limits, and answers
+    /// [`ErrorKind::TooLarge`] instead.
     FileTooLarge,
     /// The upload would exceed the site's maximum number of files.
     TooManyFiles,
