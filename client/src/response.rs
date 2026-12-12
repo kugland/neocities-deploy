@@ -71,6 +71,8 @@ pub struct ListEntry {
     pub path: String,
     /// True if the file is a directory, false otherwise
     pub is_directory: bool,
+    /// Date and time of the creation of the file
+    pub created_at: String,
     /// Date and time of the last update of the file
     pub updated_at: String,
     /// Size of the file in bytes (*not present for directories*)

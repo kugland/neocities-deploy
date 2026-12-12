@@ -230,6 +230,7 @@ mod tests {
         ListEntry {
             path: path.to_owned(),
             is_directory: false,
+            created_at: "Sat, 13 Feb 2016 03:04:00 -0000".to_owned(),
             updated_at: "Sat, 13 Feb 2016 03:04:00 -0000".to_owned(),
             size: Some(size),
             sha1_hash: Some(sha.to_owned()),
@@ -240,6 +241,7 @@ mod tests {
         ListEntry {
             path: path.to_owned(),
             is_directory: true,
+            created_at: "Sat, 13 Feb 2016 03:04:00 -0000".to_owned(),
             updated_at: "Sat, 13 Feb 2016 03:04:00 -0000".to_owned(),
             size: None,
             sha1_hash: None,

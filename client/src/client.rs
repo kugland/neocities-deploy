@@ -531,22 +531,26 @@ mod tests {
                         "path": "index.html",
                         "is_directory": false,
                         "size": 1023,
+                        "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "sha1_hash": "c8aac06f343c962a24a7eb111aad739ff48b7fb1"
                     }, {
                         "path": "not_found.html",
                         "is_directory": false,
                         "size": 271,
+                        "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "sha1_hash": "cfdf0bda2557c322be78302da23c32fec72ffc0b"
                     }, {
                         "path": "images",
                         "is_directory": true,
+                        "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000"
                     }, {
                         "path": "images/cat.png",
                         "is_directory": false,
                         "size": 16793,
+                        "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "sha1_hash": "41fe08fc0dd44e79f799d03ece903e62be25dc7d"
                     }]
@@ -564,6 +568,7 @@ mod tests {
         assert_eq!(list[0].path, "index.html");
         assert!(!list[0].is_directory);
         assert_eq!(list[0].size, Some(1023));
+        assert_eq!(list[0].created_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(list[0].updated_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(
             list[0].sha1_hash.clone().unwrap(),
@@ -572,6 +577,7 @@ mod tests {
         assert_eq!(list[1].path, "not_found.html");
         assert!(!list[1].is_directory);
         assert_eq!(list[1].size, Some(271));
+        assert_eq!(list[1].created_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(list[1].updated_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(
             list[1].sha1_hash.clone().unwrap(),
@@ -580,11 +586,13 @@ mod tests {
         assert_eq!(list[2].path, "images");
         assert!(list[2].is_directory);
         assert_eq!(list[2].size, None);
+        assert_eq!(list[2].created_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(list[2].updated_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(list[2].sha1_hash, None);
         assert_eq!(list[3].path, "images/cat.png");
         assert!(!list[3].is_directory);
         assert_eq!(list[3].size, Some(16793));
+        assert_eq!(list[3].created_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(list[3].updated_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(
             list[3].sha1_hash.clone().unwrap(),

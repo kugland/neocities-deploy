@@ -48,12 +48,15 @@ fn test_deploy_uploads_and_deletes() {
             "result": "success",
             "files": [
                 {{ "path": "changed.txt", "is_directory": false, "size": 25,
+                   "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                    "sha1_hash": "{changed_remote_sha}" }},
                 {{ "path": "gone.txt", "is_directory": false, "size": 5,
+                   "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                    "sha1_hash": "00000000000000000000000000000000deadbeef" }},
                 {{ "path": "keep.txt", "is_directory": false, "size": 13,
+                   "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                    "sha1_hash": "{keep_sha}" }}
             ]
@@ -129,6 +132,7 @@ fn test_deploy_no_changes_no_writes() {
                 "result": "success",
                 "files": [
                     {{ "path": "only.txt", "is_directory": false, "size": 6,
+                       "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                        "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                        "sha1_hash": "{}" }}
                 ]
