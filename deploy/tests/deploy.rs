@@ -23,7 +23,7 @@ use std::fs;
 mod common;
 
 fn sha1_hex(s: &[u8]) -> String {
-    hex::encode(Sha1::digest(s))
+    Sha1::digest(s).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[test]
