@@ -75,7 +75,10 @@ impl Entry {
             let size = metadata.len();
             let sha1_sum = {
                 let contents = fs::read(entry.path())?;
-                hex::encode(Sha1::digest(contents))
+                Sha1::digest(contents)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
             };
             Some(FileInfo { size, sha1_sum })
         } else {
