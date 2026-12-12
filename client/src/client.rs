@@ -300,7 +300,9 @@ fn is_valid_upload_path(path: &str) -> bool {
 
 /// Encode the given files as a `multipart/form-data` body, with one part per file.
 ///
-/// The paths must satisfy [`is_valid_upload_path`]. Returns the value for the `Content-Type` header (which carries the randomly generated
+/// The paths must satisfy [`is_valid_upload_path`].
+///
+/// Returns the value for the `Content-Type` header (which carries the randomly generated
 /// boundary) and the encoded body.
 fn encode_multipart_form(files: &[(&str, &[u8])]) -> (String, Vec<u8>) {
     use std::collections::hash_map::RandomState;
