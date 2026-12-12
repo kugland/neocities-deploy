@@ -37,7 +37,7 @@ const DEFAULT_USER_AGENT: &str = concat!("neocities_client/", env!("CARGO_PKG_VE
 /// <https://github.com/neocities/neocities>, plus `pub`. The server also
 /// accepts any file it detects as text or JSON, whatever its extension,
 /// which can't be decided from the extension alone; `pub` files are
-/// almost always text.
+/// almost always text. See also [`ALLOWED_NAMES_FOR_FREE_ACCOUNTS`].
 const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "apng",
     "asc",
@@ -111,6 +111,33 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "xslt",
     "yaml",
     "yml",
+];
+
+/// Lowercased names of common extensionless files allowed for free accounts.
+///
+/// The server accepts extensionless files it detects as text. These files
+/// are text by convention, so they are accepted by name.
+const ALLOWED_NAMES_FOR_FREE_ACCOUNTS: &[&str] = &[
+    "authors",
+    "changelog",
+    "changes",
+    "cname",
+    "contributing",
+    "contributors",
+    "copying",
+    "copyright",
+    "history",
+    "install",
+    "licence",
+    "license",
+    "makefile",
+    "news",
+    "notice",
+    "readme",
+    "thanks",
+    "todo",
+    "unlicense",
+    "version",
 ];
 
 /// Client for the Neocities API.
@@ -265,15 +292,17 @@ impl Client {
     /// Check whether an account can host the file at the given path.
     ///
     /// If `supporter` is `true`, this method always returns `true`.
-    /// Otherwise, it checks that the file extension of the given path,
-    /// compared case-insensitively, is in the list of extensions allowed for
-    /// free accounts.
+    /// Otherwise, it checks that the file extension of the given path is in
+    /// the list of extensions allowed for free accounts, or that the file has
+    /// no extension and its name is one of a few common text files, such as
+    /// `LICENSE`, `README` or `CNAME`. Both checks are case-insensitive.
     ///
     /// For more information, see <https://neocities.org/site_files/allowed_types>.
     ///
     /// ```
     /// # use neocities_client::Client;
     /// assert!(Client::is_allowed_file(false, "hello.txt"));
+    /// assert!(Client::is_allowed_file(false, "LICENSE"));
     /// assert!(!Client::is_allowed_file(false, "hello.exe"));
     /// assert!(Client::is_allowed_file(true, "hello.exe"));
     /// ```
@@ -281,11 +310,14 @@ impl Client {
         if supporter {
             return true;
         }
-        let ext = Utf8UnixPath::new(path)
-            .extension()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        ALLOWED_EXTS_FOR_FREE_ACCOUNTS.contains(&ext.as_str())
+        let unix_path = Utf8UnixPath::new(path);
+        if let Some(ext) = unix_path.extension() {
+            ALLOWED_EXTS_FOR_FREE_ACCOUNTS.contains(&ext.to_ascii_lowercase().as_str())
+        } else if let Some(name) = unix_path.file_name() {
+            ALLOWED_NAMES_FOR_FREE_ACCOUNTS.contains(&name.to_ascii_lowercase().as_str())
+        } else {
+            false
+        }
     }
 
     /// Build a new GET request with the given path.
@@ -981,12 +1013,27 @@ mod tests {
     }
 
     #[test]
-    fn allowed_extensions_are_lowercase() {
-        // Extensions are lowercased before the lookup, so an entry with an
-        // uppercase letter could never match.
-        for ext in ALLOWED_EXTS_FOR_FREE_ACCOUNTS {
-            assert_eq!(*ext, ext.to_ascii_lowercase());
+    fn allowed_lists_are_lowercase() {
+        // Extensions and names are lowercased before the lookup, so an entry
+        // with an uppercase letter could never match.
+        for entry in ALLOWED_EXTS_FOR_FREE_ACCOUNTS
+            .iter()
+            .chain(ALLOWED_NAMES_FOR_FREE_ACCOUNTS)
+        {
+            assert_eq!(*entry, entry.to_ascii_lowercase());
         }
+    }
+
+    #[test]
+    fn is_allowed_file_common_extensionless_names() {
+        assert!(Client::is_allowed_file(false, "LICENSE"));
+        assert!(Client::is_allowed_file(false, "CNAME"));
+        assert!(Client::is_allowed_file(false, "Makefile"));
+        assert!(Client::is_allowed_file(false, "docs/readme"));
+        // Only the whole name counts, and only without an extension.
+        assert!(!Client::is_allowed_file(false, "LICENSES"));
+        assert!(!Client::is_allowed_file(false, "readme.exe"));
+        assert!(!Client::is_allowed_file(false, "license/prog"));
     }
 
     #[test]

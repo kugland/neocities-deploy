@@ -380,9 +380,9 @@ fn test_deploy_free_account_keeps_remote_copies_of_skipped_files() {
     // gone locally must still be deleted.
     let local = tempfile::tempdir().unwrap();
     let exe = b"binary file\n";
-    let license = b"license text\n";
+    let notes = b"some notes\n";
     fs::write(local.path().join("prog.exe"), exe).unwrap();
-    fs::write(local.path().join("LICENSE"), license).unwrap();
+    fs::write(local.path().join("notes"), notes).unwrap();
 
     let mut server = Server::new();
     let info = common::mock_info(&mut server, false);
@@ -400,7 +400,7 @@ fn test_deploy_free_account_keeps_remote_copies_of_skipped_files() {
         .with_header("Content-Type", "application/json")
         .with_body(format!(
             r#"{{"result":"success","files":[{},{},{}]}}"#,
-            entry("LICENSE", &sha1_hex(b"old license\n")),
+            entry("notes", &sha1_hex(b"old notes\n")),
             entry("gone.txt", "00000000000000000000000000000000deadbeef"),
             entry("prog.exe", &sha1_hex(exe)),
         ))
@@ -420,7 +420,7 @@ fn test_deploy_free_account_keeps_remote_copies_of_skipped_files() {
     // mocks only make the failure point at the culprit.
     let delete_skipped = server
         .mock("POST", "/delete")
-        .match_body(Matcher::Regex("prog\\.exe|LICENSE".to_owned()))
+        .match_body(Matcher::Regex("prog\\.exe|notes".to_owned()))
         .with_status(200)
         .with_header("Content-Type", "application/json")
         .with_body(r#"{"result":"success","message":"deleted"}"#)
@@ -442,7 +442,7 @@ fn test_deploy_free_account_keeps_remote_copies_of_skipped_files() {
     delete_gone.assert();
     delete_skipped.assert();
     assert!(stderr.contains("Skipping \"prog.exe\""), "{stderr}");
-    assert!(stderr.contains("Skipping \"LICENSE\""), "{stderr}");
+    assert!(stderr.contains("Skipping \"notes\""), "{stderr}");
 }
 
 #[test]

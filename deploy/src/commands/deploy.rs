@@ -346,9 +346,9 @@ mod tests {
         // Skipped files still exist locally, so their remote copies (even
         // outdated ones) must stay; files that are really gone locally must
         // still be deleted.
-        let local = vec![file("LICENSE", "h_new"), file("prog.exe", "h_exe")];
+        let local = vec![file("notes", "h_new"), file("prog.exe", "h_exe")];
         let remote = vec![
-            file("LICENSE", "h_old"),
+            file("notes", "h_old"),
             file("gone.txt", "h_gone"),
             file("prog.exe", "h_exe"),
         ];
