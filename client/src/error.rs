@@ -51,6 +51,10 @@ pub enum Error {
 /// is instead generated when the server returns a 4xx or 5xx status code and
 /// we can't parse the response as JSON.
 ///
+/// The API kinds are the error types that the endpoints this client calls
+/// (`upload`, `delete`, `info`, `list` and `key`) can return. Other error
+/// types parse as [`ErrorKind::Unknown`].
+///
 /// The server checks every file of an upload before storing any, so an upload
 /// error means none of the files in that request were stored.
 #[derive(Display, FromStr, Debug, PartialEq)]
@@ -67,6 +71,10 @@ pub enum ErrorKind {
     CannotDeleteSiteDirectory,
     /// You tried to delete a file that doesn't exist, or to upload no files.
     MissingFiles,
+    /// You tried to delete no files.
+    MissingFilenames,
+    /// You tried to delete a file whose path is not valid.
+    BadFilename,
     /// A free site tried to upload a file type it can't host.
     ///
     /// The server decides by the file's extension and detected content type
@@ -100,10 +108,15 @@ pub enum ErrorKind {
     FileNameTooLong,
     /// The server failed to store every file of an upload.
     StoreFailed,
+    /// Every file of an upload failed to upload (sent with status 500).
+    UploadFailed,
     /// The logged-in site isn't allowed to change the site you asked for.
     SiteNotAllowed,
     /// Too many authentication attempts; try again later.
     RateLimited,
+    /// The API call doesn't exist (for instance, because the base URL is
+    /// wrong).
+    NotFound,
     /// Server returned a 4xx/5xx status code and we couldn't parse the
     /// response as JSON.
     #[from_str(ignore)]
@@ -133,6 +146,8 @@ mod tests {
             "cannot_delete_site_directory"
         );
         assert_eq!(ErrorKind::MissingFiles.to_string(), "missing_files");
+        assert_eq!(ErrorKind::MissingFilenames.to_string(), "missing_filenames");
+        assert_eq!(ErrorKind::BadFilename.to_string(), "bad_filename");
         assert_eq!(ErrorKind::InvalidFileType.to_string(), "invalid_file_type");
         assert_eq!(ErrorKind::InvalidFilename.to_string(), "invalid_filename");
         assert_eq!(ErrorKind::TooLarge.to_string(), "too_large");
@@ -142,8 +157,10 @@ mod tests {
         assert_eq!(ErrorKind::FilePathTooLong.to_string(), "file_path_too_long");
         assert_eq!(ErrorKind::FileNameTooLong.to_string(), "file_name_too_long");
         assert_eq!(ErrorKind::StoreFailed.to_string(), "store_failed");
+        assert_eq!(ErrorKind::UploadFailed.to_string(), "upload_failed");
         assert_eq!(ErrorKind::SiteNotAllowed.to_string(), "site_not_allowed");
         assert_eq!(ErrorKind::RateLimited.to_string(), "rate_limited");
+        assert_eq!(ErrorKind::NotFound.to_string(), "not_found");
         assert_eq!(ErrorKind::Status.to_string(), "status");
         assert_eq!(ErrorKind::Unknown.to_string(), "unknown");
     }
@@ -156,6 +173,8 @@ mod tests {
             ErrorKind::CannotDeleteIndex,
             ErrorKind::CannotDeleteSiteDirectory,
             ErrorKind::MissingFiles,
+            ErrorKind::MissingFilenames,
+            ErrorKind::BadFilename,
             ErrorKind::InvalidFileType,
             ErrorKind::InvalidFilename,
             ErrorKind::TooLarge,
@@ -165,8 +184,10 @@ mod tests {
             ErrorKind::FilePathTooLong,
             ErrorKind::FileNameTooLong,
             ErrorKind::StoreFailed,
+            ErrorKind::UploadFailed,
             ErrorKind::SiteNotAllowed,
             ErrorKind::RateLimited,
+            ErrorKind::NotFound,
         ];
         for k in kinds {
             let s = k.to_string();
