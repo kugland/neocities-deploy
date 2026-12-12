@@ -1,20 +1,45 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
   ],
   "baseBranchPatterns": [
     "master"
   ],
   "platformAutomerge": true,
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
   "packageRules": [
     {
-      "description": "Automerge minor and patch updates once required checks pass",
+      "description": "Pinning an action to its current digest changes nothing; don't delay it",
       "matchUpdateTypes": [
-        "minor",
+        "pin",
+        "pinDigest"
+      ],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Automerge patch updates once required checks pass",
+      "matchUpdateTypes": [
         "patch"
       ],
       "automerge": true
+    },
+    {
+      "description": "Automerge minor updates, except for 0.x where a minor bump may be breaking",
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "matchCurrentVersion": "!/^0\\./",
+      "automerge": true
+    },
+    {
+      "description": "GitHub Actions run with repository access; always merge by hand",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "automerge": false
     }
   ]
 }
