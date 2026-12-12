@@ -120,6 +120,14 @@ that will be ignored when deploying. It has the same syntax as `.gitignore` and
 works similarly to it: each `.neocitiesignore` file applies to the directory in
 which it resides and all its subdirectories.
 
+`.git`, `.env` and `.env.*` files and directories are never uploaded, as if
+every `.neocitiesignore` listed them. Like other ignored files, copies of them
+already on the site are deleted.
+
+Other files are uploaded even if they aren't meant to be public, and the
+server accepts any text file, even on free accounts. List anything private,
+such as scripts or notes, in a `.neocitiesignore`.
+
 ## Installation
 
 ### Windows
