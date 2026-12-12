@@ -27,9 +27,11 @@ use ureq::{Body, http::Response};
 /// Type for the response of the `/api/info` endpoint.
 ///
 /// *Note:* the documentation doesn't clearly define which of the following
-/// fields are nullable. If any of the fields that are not of the [`Option`]
-/// type here happen to come with a null value, we will have a panic
-/// situation. This is easily solved by making the offending field optional.
+/// fields are nullable. This struct was checked against the Neocities server
+/// source (`api_info_for` in `app/api.rb`): only `last_updated` and `domain`
+/// are explicitly nullable there. If any other field happens to come with a
+/// null value, deserialization will fail; this is easily solved by making the
+/// offending field optional.
 #[derive(Deserialize, Debug)]
 pub struct Info {
     /// Name of the site
@@ -40,13 +42,20 @@ pub struct Info {
     pub hits: u64,
     /// Date and time of the creation of the site
     pub created_at: String,
-    /// Date and time of the last update of the site (*sometimes not present*)
+    /// Date and time of the last update of the site (*`null` if never updated*)
     pub last_updated: Option<String>,
     /// Optional custom domain (*only for paid accounts*)
     pub domain: Option<String>,
+    /// Whether the site belongs to a paid (supporter) account
+    pub supporter: bool,
     /// List of tags
     pub tags: Vec<String>,
-    /// Latest IPFS hash (*if IPFS archiving is enabled*)
+    /// Latest IPFS hash
+    ///
+    /// IPFS archiving has been removed from Neocities and the server no
+    /// longer sends this field, so it is always `None`.
+    #[deprecated(note = "the Neocities API no longer returns this field")]
+    #[serde(default)]
     pub latest_ipfs_hash: Option<String>,
 }
 

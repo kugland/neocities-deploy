@@ -431,8 +431,8 @@ mod tests {
                         "created_at": "Sat, 29 Jun 2013 10:11:38 -0000",
                         "last_updated": "Fri, 01 Dec 2017 18:47:51 -0000",
                         "domain": null,
-                        "tags": ["anime", "music", "videogames", "personal", "art"],
-                        "latest_ipfs_hash": null
+                        "supporter": true,
+                        "tags": ["anime", "music", "videogames", "personal", "art"]
                     }
                 }"#,
             )
@@ -453,11 +453,11 @@ mod tests {
             "Fri, 01 Dec 2017 18:47:51 -0000"
         );
         assert_eq!(info.domain, None);
+        assert!(info.supporter);
         assert_eq!(
             info.tags,
             vec!["anime", "music", "videogames", "personal", "art"]
         );
-        assert_eq!(info.latest_ipfs_hash, None);
     }
 
     #[test]
