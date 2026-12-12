@@ -5,5 +5,16 @@
   ],
   "baseBranchPatterns": [
     "master"
+  ],
+  "platformAutomerge": true,
+  "packageRules": [
+    {
+      "description": "Automerge minor and patch updates once required checks pass",
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": true
+    }
   ]
 }
