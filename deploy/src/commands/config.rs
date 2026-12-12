@@ -92,13 +92,8 @@ fn other_options(name: String, site: Site) -> Result<(String, Site)> {
             Box::new(&|s: &str| Ok(path_validator(s))),
         ])
         .prompt()?;
-    let free_account = inquire::Confirm::new("Free account?")
-        .with_default(true)
-        .with_help_message("Is this a free account?")
-        .prompt()?;
 
     site.path = path;
-    site.free_account = Some(free_account);
 
     Ok((name, site))
 }

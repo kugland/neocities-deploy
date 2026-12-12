@@ -24,6 +24,6 @@ mod error;
 
 pub mod response;
 pub use auth::Auth;
-pub use client::{Client, ClientBuilder};
+pub use client::{Client, ClientBuilder, MAX_UPLOAD_SIZE};
 pub use error::{Error, ErrorKind, Result};
 pub use ureq;

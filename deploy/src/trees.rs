@@ -18,12 +18,24 @@
 
 use anyhow::{Result, anyhow};
 use itertools::Itertools;
-use neocities_client::{Client, response::ListEntry};
+use neocities_client::response::ListEntry;
 use sha1::{Digest, Sha1};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 const NEOCITIES_IGNORE: &str = ".neocitiesignore";
+
+/// Check whether a file or directory name is one that is never uploaded, as
+/// if it were listed in every `.neocitiesignore`.
+///
+/// These are `.git` (a repository or a submodule's link to one), and `.env`
+/// and `.env.*` (environment files, which often hold secrets). The server
+/// would accept most of them, since it hosts any text file, and publish them.
+fn is_never_uploaded(name: &OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    name == b".git" || name == b".env" || name.starts_with(b".env.")
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -132,7 +144,7 @@ pub fn remote_tree(list: &[ListEntry]) -> Result<Vec<Entry>> {
 }
 
 /// Create a local file tree from a path.
-pub fn local_tree(root: impl Into<PathBuf>, free_account: bool) -> Result<Vec<Entry>> {
+pub fn local_tree(root: impl Into<PathBuf>) -> Result<Vec<Entry>> {
     let root = root.into().canonicalize()?;
 
     let walk = ignore::WalkBuilder::new(&root)
@@ -142,6 +154,7 @@ pub fn local_tree(root: impl Into<PathBuf>, free_account: bool) -> Result<Vec<En
         .git_global(false)
         .git_ignore(false)
         .add_custom_ignore_filename(NEOCITIES_IGNORE)
+        .filter_entry(|e| e.depth() == 0 || !is_never_uploaded(e.file_name()))
         .build();
 
     let mut tree: Vec<_> = walk
@@ -149,7 +162,6 @@ pub fn local_tree(root: impl Into<PathBuf>, free_account: bool) -> Result<Vec<En
         .map(|e| Entry::local(&root, &e?))
         .filter_ok(|e| !e.path.is_empty())
         .filter_ok(|e| !e.local_path.as_ref().unwrap().ends_with(NEOCITIES_IGNORE))
-        .filter_ok(|e| !e.is_file() || Client::has_allowed_extension(free_account, &e.path))
         .try_collect()?;
 
     tree.sort_by(|a, b| a.path.cmp(&b.path));
@@ -180,13 +192,21 @@ mod tests {
         let empty = root.path().join("empty");
         fs::create_dir(empty).unwrap();
 
+        // Never uploaded.
+        let git = root.path().join(".git");
+        fs::create_dir(&git).unwrap();
+        fs::write(git.join("config"), "[remote]").unwrap();
+        fs::write(subdir.join(".git"), "gitdir: ../.git/modules/subdir").unwrap();
+        fs::write(root.path().join(".env"), "SECRET=1").unwrap();
+        fs::write(subdir.join(".env.local"), "SECRET=2").unwrap();
+
         root
     }
 
     #[test]
     fn test_local_tree() {
         let root = create_local_tree();
-        let tree = local_tree(root.path(), false).unwrap();
+        let tree = local_tree(root.path()).unwrap();
         assert_equal(
             tree.iter().map(|e| &e.path),
             ["empty", "hello", "hello.txt", "subdir", "subdir/goodbye"],
@@ -216,20 +236,52 @@ mod tests {
     }
 
     #[test]
-    fn test_local_tree_free_account() {
-        let root = create_local_tree();
-        let tree = local_tree(root.path(), true).unwrap();
+    fn test_local_tree_keeps_other_dotfiles() {
+        let root = tempfile::tempdir().unwrap();
+        let well_known = root.path().join(".well-known");
+        fs::create_dir(&well_known).unwrap();
+        fs::write(well_known.join("atproto-did"), "did:plc:x").unwrap();
+        fs::write(root.path().join(".gitignore"), "x").unwrap();
+        fs::write(root.path().join(".environment"), "x").unwrap();
+        fs::write(root.path().join(".envrc"), "x").unwrap();
+        let tree = local_tree(root.path()).unwrap();
         assert_equal(
-            tree.iter().map(|e| e.path.clone()),
-            ["empty", "hello.txt", "subdir"],
+            tree.iter().map(|e| &e.path),
+            [
+                ".environment",
+                ".envrc",
+                ".gitignore",
+                ".well-known",
+                ".well-known/atproto-did",
+            ],
         );
         root.close().unwrap();
+    }
+
+    #[test]
+    fn never_uploaded_names() {
+        for name in [".git", ".env", ".env.local", ".env.production"] {
+            assert!(is_never_uploaded(OsStr::new(name)), "{name}");
+        }
+        for name in [
+            ".gitignore",
+            ".github",
+            "git",
+            "env",
+            "a.env",
+            ".envrc",
+            ".environment",
+            ".well-known",
+        ] {
+            assert!(!is_never_uploaded(OsStr::new(name)), "{name}");
+        }
     }
 
     fn list_file(path: &str, size: u64, sha: &str) -> ListEntry {
         ListEntry {
             path: path.to_owned(),
             is_directory: false,
+            created_at: "Sat, 13 Feb 2016 03:04:00 -0000".to_owned(),
             updated_at: "Sat, 13 Feb 2016 03:04:00 -0000".to_owned(),
             size: Some(size),
             sha1_hash: Some(sha.to_owned()),
@@ -240,6 +292,7 @@ mod tests {
         ListEntry {
             path: path.to_owned(),
             is_directory: true,
+            created_at: "Sat, 13 Feb 2016 03:04:00 -0000".to_owned(),
             updated_at: "Sat, 13 Feb 2016 03:04:00 -0000".to_owned(),
             size: None,
             sha1_hash: None,

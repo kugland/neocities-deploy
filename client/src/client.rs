@@ -31,13 +31,28 @@ const DEFAULT_BASE_URL: &str = "https://neocities.org/api";
 /// Default user agent to use for the requests.
 const DEFAULT_USER_AGENT: &str = concat!("neocities_client/", env!("CARGO_PKG_VERSION"));
 
+/// Largest upload, in bytes, the server accepts (100 MB).
+///
+/// Mirrors `Site::MAX_FILE_SIZE` in `models/site.rb` of
+/// <https://github.com/neocities/neocities>. The server applies it to the
+/// total size of an upload request, not to each of its files, and answers
+/// [`ErrorKind::TooLarge`] when it's exceeded.
+pub const MAX_UPLOAD_SIZE: u64 = 100_000_000;
+
 /// List of file extensions allowed for free accounts.
+///
+/// Mirrors `Site::VALID_EXTENSIONS` in `models/site.rb` of
+/// <https://github.com/neocities/neocities>, plus `pub`. The server also
+/// accepts any file it detects as text or JSON, whatever its extension,
+/// which can't be decided from the extension alone; `pub` files are
+/// almost always text.
 const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "apng",
     "asc",
     "atom",
     "avif",
     "bin",
+    "cjs",
     "css",
     "csv",
     "dae",
@@ -45,6 +60,8 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "epub",
     "geojson",
     "gif",
+    "glb",
+    "glsl",
     "gltf",
     "gpg",
     "htm",
@@ -54,6 +71,7 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "jpg",
     "js",
     "json",
+    "jxl",
     "key",
     "kml",
     "knowl",
@@ -65,6 +83,7 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "mf",
     "mid",
     "midi",
+    "mjs",
     "mtl",
     "obj",
     "opml",
@@ -75,14 +94,17 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "pls",
     "png",
     "pub",
+    "py",
     "rdf",
-    "resolveHandle",
+    "resolvehandle",
     "rss",
     "sass",
     "scss",
+    "sf2",
     "svg",
     "text",
     "toml",
+    "ts",
     "tsv",
     "ttf",
     "txt",
@@ -93,6 +115,8 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
     "woff2",
     "xcf",
     "xml",
+    "xsl",
+    "xslt",
     "yaml",
     "yml",
 ];
@@ -234,32 +258,39 @@ impl Client {
             .and(Ok(()))
     }
 
-    /// Check whether the given path has an allowed extension for this
-    /// account.
+    /// Check whether the given path has an extension free accounts can host.
     ///
-    /// If the [`free_account`](ClientBuilder::free_account) field is set to
-    /// `true`, this method will check that the file extension of the given
-    /// path is in the list of allowed extensions. If the field is set to
-    /// `false`, this method will always return `true`.
+    /// If `free_account` is `false`, this method always returns `true`.
+    /// Otherwise, it checks, case-insensitively, that the file extension of
+    /// the given path is in the list of extensions allowed for free accounts.
+    ///
+    /// This is only a guess: the server also accepts files of other types
+    /// that it detects as text or JSON, so this may reject files the server
+    /// would accept. To find out for sure, upload the file and check for
+    /// [`ErrorKind::InvalidFileType`].
     ///
     /// For more information, see <https://neocities.org/site_files/allowed_types>.
     ///
     /// ```
-    /// # use neocities_client::{Auth, Client};
+    /// # #![allow(deprecated)]
+    /// # use neocities_client::Client;
     /// assert!(Client::has_allowed_extension(true, "hello.txt"));
     /// assert!(!Client::has_allowed_extension(true, "hello.exe"));
+    /// assert!(Client::has_allowed_extension(false, "hello.exe"));
     /// ```
+    #[deprecated(
+        note = "the server decides which files a site can host; upload the file and check \
+                for `ErrorKind::InvalidFileType` instead"
+    )]
     pub fn has_allowed_extension(free_account: bool, path: &str) -> bool {
         if !free_account {
-            true
-        } else {
-            let unix_path = Utf8UnixPath::new(path);
-            let ext = unix_path
-                .extension()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            ALLOWED_EXTS_FOR_FREE_ACCOUNTS.contains(&ext.as_str())
+            return true;
         }
+        let ext = Utf8UnixPath::new(path)
+            .extension()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        ALLOWED_EXTS_FOR_FREE_ACCOUNTS.contains(&ext.as_str())
     }
 
     /// Build a new GET request with the given path.
@@ -431,8 +462,8 @@ mod tests {
                         "created_at": "Sat, 29 Jun 2013 10:11:38 -0000",
                         "last_updated": "Fri, 01 Dec 2017 18:47:51 -0000",
                         "domain": null,
-                        "tags": ["anime", "music", "videogames", "personal", "art"],
-                        "latest_ipfs_hash": null
+                        "supporter": true,
+                        "tags": ["anime", "music", "videogames", "personal", "art"]
                     }
                 }"#,
             )
@@ -453,11 +484,11 @@ mod tests {
             "Fri, 01 Dec 2017 18:47:51 -0000"
         );
         assert_eq!(info.domain, None);
+        assert!(info.supporter);
         assert_eq!(
             info.tags,
             vec!["anime", "music", "videogames", "personal", "art"]
         );
-        assert_eq!(info.latest_ipfs_hash, None);
     }
 
     #[test]
@@ -531,22 +562,26 @@ mod tests {
                         "path": "index.html",
                         "is_directory": false,
                         "size": 1023,
+                        "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "sha1_hash": "c8aac06f343c962a24a7eb111aad739ff48b7fb1"
                     }, {
                         "path": "not_found.html",
                         "is_directory": false,
                         "size": 271,
+                        "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "sha1_hash": "cfdf0bda2557c322be78302da23c32fec72ffc0b"
                     }, {
                         "path": "images",
                         "is_directory": true,
+                        "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000"
                     }, {
                         "path": "images/cat.png",
                         "is_directory": false,
                         "size": 16793,
+                        "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "sha1_hash": "41fe08fc0dd44e79f799d03ece903e62be25dc7d"
                     }]
@@ -564,6 +599,7 @@ mod tests {
         assert_eq!(list[0].path, "index.html");
         assert!(!list[0].is_directory);
         assert_eq!(list[0].size, Some(1023));
+        assert_eq!(list[0].created_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(list[0].updated_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(
             list[0].sha1_hash.clone().unwrap(),
@@ -572,6 +608,7 @@ mod tests {
         assert_eq!(list[1].path, "not_found.html");
         assert!(!list[1].is_directory);
         assert_eq!(list[1].size, Some(271));
+        assert_eq!(list[1].created_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(list[1].updated_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(
             list[1].sha1_hash.clone().unwrap(),
@@ -580,11 +617,13 @@ mod tests {
         assert_eq!(list[2].path, "images");
         assert!(list[2].is_directory);
         assert_eq!(list[2].size, None);
+        assert_eq!(list[2].created_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(list[2].updated_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(list[2].sha1_hash, None);
         assert_eq!(list[3].path, "images/cat.png");
         assert!(!list[3].is_directory);
         assert_eq!(list[3].size, Some(16793));
+        assert_eq!(list[3].created_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(list[3].updated_at, "Sat, 13 Feb 2016 03:04:00 -0000");
         assert_eq!(
             list[3].sha1_hash.clone().unwrap(),
@@ -912,6 +951,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn has_allowed_extension_paid_account_always_true() {
         assert!(Client::has_allowed_extension(false, "anything.exe"));
         assert!(Client::has_allowed_extension(false, "no_extension"));
@@ -919,21 +959,39 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn has_allowed_extension_free_account_basic() {
         assert!(Client::has_allowed_extension(true, "index.html"));
         assert!(Client::has_allowed_extension(true, "style.css"));
         assert!(!Client::has_allowed_extension(true, "evil.exe"));
         assert!(!Client::has_allowed_extension(true, "noext"));
+        assert!(!Client::has_allowed_extension(true, "LICENSE"));
     }
 
     #[test]
+    #[allow(deprecated)]
     fn has_allowed_extension_case_insensitive() {
         assert!(Client::has_allowed_extension(true, "PHOTO.JPG"));
         assert!(Client::has_allowed_extension(true, "Page.HTML"));
         assert!(Client::has_allowed_extension(true, "MiXeD.PnG"));
+        // The server lists this one in mixed case.
+        assert!(Client::has_allowed_extension(
+            true,
+            "xrpc/com.atproto.identity.resolveHandle"
+        ));
     }
 
     #[test]
+    fn allowed_exts_are_lowercase() {
+        // Extensions are lowercased before the lookup, so an entry with an
+        // uppercase letter could never match.
+        for ext in ALLOWED_EXTS_FOR_FREE_ACCOUNTS {
+            assert_eq!(*ext, ext.to_ascii_lowercase());
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)]
     fn has_allowed_extension_nested_paths() {
         assert!(Client::has_allowed_extension(true, "sub/dir/cat.png"));
         assert!(!Client::has_allowed_extension(true, "sub/dir/run.sh"));
@@ -944,9 +1002,9 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn has_allowed_extension_dotfile_no_extension() {
-        // ".gitignore" has no actual extension by typed_path semantics —
-        // should reject for free.
+        // ".gitignore" has no actual extension by typed_path semantics.
         assert!(!Client::has_allowed_extension(true, ".gitignore"));
     }
 }

@@ -25,11 +25,6 @@ use serde_json::Value;
 use ureq::{Body, http::Response};
 
 /// Type for the response of the `/api/info` endpoint.
-///
-/// *Note:* the documentation doesn't clearly define which of the following
-/// fields are nullable. If any of the fields that are not of the [`Option`]
-/// type here happen to come with a null value, we will have a panic
-/// situation. This is easily solved by making the offending field optional.
 #[derive(Deserialize, Debug)]
 pub struct Info {
     /// Name of the site
@@ -40,13 +35,20 @@ pub struct Info {
     pub hits: u64,
     /// Date and time of the creation of the site
     pub created_at: String,
-    /// Date and time of the last update of the site (*sometimes not present*)
+    /// Date and time of the last update of the site (*`null` if never
+    /// updated*)
     pub last_updated: Option<String>,
     /// Optional custom domain (*only for paid accounts*)
     pub domain: Option<String>,
+    /// Whether the site belongs to a paid (supporter) account
+    pub supporter: bool,
     /// List of tags
     pub tags: Vec<String>,
-    /// Latest IPFS hash (*if IPFS archiving is enabled*)
+    /// Latest IPFS hash
+    ///
+    /// IPFS archiving has been removed from Neocities and the server no
+    /// longer sends this field, so it is always `None`.
+    #[deprecated(note = "the Neocities API no longer returns this field")]
     pub latest_ipfs_hash: Option<String>,
 }
 
@@ -62,6 +64,8 @@ pub struct ListEntry {
     pub path: String,
     /// True if the file is a directory, false otherwise
     pub is_directory: bool,
+    /// Date and time of the creation of the file
+    pub created_at: String,
     /// Date and time of the last update of the file
     pub updated_at: String,
     /// Size of the file in bytes (*not present for directories*)

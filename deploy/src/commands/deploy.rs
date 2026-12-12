@@ -22,8 +22,9 @@ use crate::{
     trees,
 };
 use anyhow::Result;
+use bytesize::ByteSize;
 use itertools::{EitherOrBoth::*, Itertools};
-use neocities_client::Client;
+use neocities_client::{Client, ErrorKind, MAX_UPLOAD_SIZE};
 use parse_display::Display;
 use std::fs;
 
@@ -49,24 +50,124 @@ pub fn deploy(params: &Params) -> Result<()> {
 }
 
 /// Deploy a single site, stopping at its first error.
+///
+/// Some files are not uploaded, but are not errors either: files over
+/// [`MAX_UPLOAD_SIZE`], which are never sent, and files the server rejects
+/// (see [`rejection`]). They are reported with a warning, and the deploy goes
+/// on. Since they still exist locally, their remote copies, if any, are left
+/// untouched, except for a remote directory at the same path, which is
+/// deleted before the upload is tried.
 fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     log::info!("Deploying site: {}", name);
-    let free_account = site.free_account.unwrap_or_default();
-    let local = trees::local_tree(&site.path, free_account)?;
+    if site.free_account.is_some() {
+        log::warn!(
+            "Site {}: `free_account` is deprecated and ignored; files the server rejects are \
+             now reported as warnings. You can remove it from the configuration file.",
+            name
+        );
+    }
     let client = site.build_client(params.api_url.as_deref())?;
+    let local = trees::local_tree(&site.path)?;
     let list = client.list()?;
     let remote = trees::remote_tree(&list)?;
+    let mut skipped = Skipped::default();
+    // Path of the remote directory the previous action deleted, if any. A
+    // local file replacing a remote directory is uploaded right after it.
+    let mut deleted_dir: Option<String> = None;
     for action in Action::make_strategy(local, remote) {
-        action.apply(&client).or_else(|e| {
-            if params.ignore_errors {
-                log::error!("{}", e);
-                Ok(())
-            } else {
-                Err(e)
+        let remote_note = if deleted_dir.take().as_deref() == Some(action.path()) {
+            "the remote directory at its path had already been deleted"
+        } else {
+            "its remote copy, if any, was left untouched"
+        };
+        if let Some(size) = action.oversize() {
+            log::warn!(
+                "Skipping {:?}: it is {}, over the server's {} limit; {}",
+                action.path(),
+                ByteSize(size).display().si(),
+                ByteSize(MAX_UPLOAD_SIZE).display().si(),
+                remote_note
+            );
+            skipped.too_large += 1;
+            continue;
+        }
+        match action.apply(&client) {
+            Ok(()) => {
+                if let Action::DeleteRemote(entry) = &action
+                    && !entry.is_file()
+                {
+                    deleted_dir = Some(entry.path.clone());
+                }
             }
-        })?;
+            Err(e) => match rejection(&e) {
+                Some(message) => {
+                    log::warn!(
+                        "Server rejected {:?}: {}; {}",
+                        action.path(),
+                        message,
+                        remote_note
+                    );
+                    skipped.file_type += 1;
+                }
+                None if params.ignore_errors => log::error!("{}", e),
+                None => return Err(e),
+            },
+        }
+    }
+    if let Some(summary) = skipped.summary() {
+        log::warn!("Site {}: not uploaded: {}", name, summary);
     }
     Ok(())
+}
+
+/// If the error is the server refusing an uploaded file because of its type,
+/// return the server's message.
+///
+/// This error says nothing about the rest of the deploy: the file's type is
+/// not allowed for the account (most likely a free account, or a supporter
+/// plan that lapsed). Files over the size limit are never sent (see
+/// [`Action::oversize`]), so a [`ErrorKind::TooLarge`] means the site is out
+/// of space, which stops the deploy.
+fn rejection(error: &anyhow::Error) -> Option<&str> {
+    match error.downcast_ref::<neocities_client::Error>()? {
+        neocities_client::Error::Api {
+            kind: ErrorKind::InvalidFileType,
+            message,
+        } => Some(message),
+        _ => None,
+    }
+}
+
+/// Count of the files that were not uploaded, by reason.
+#[derive(Default)]
+struct Skipped {
+    /// Files the server rejected because the account can't host their type.
+    file_type: usize,
+    /// Files over [`MAX_UPLOAD_SIZE`], which were never sent.
+    too_large: usize,
+}
+
+impl Skipped {
+    /// Describe the skipped files, or return `None` if there were none.
+    fn summary(&self) -> Option<String> {
+        let files = |n: usize| {
+            if n == 1 {
+                "1 file".to_owned()
+            } else {
+                format!("{n} files")
+            }
+        };
+        let mut parts = Vec::new();
+        if self.file_type > 0 {
+            let n = self.file_type;
+            let verb = if n == 1 { "whose type" } else { "whose types" };
+            parts.push(format!("{} {verb} free accounts can't host", files(n)));
+        }
+        if self.too_large > 0 {
+            parts.push(format!("{} over the size limit", files(self.too_large)));
+        }
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Display)]
@@ -81,6 +182,27 @@ pub enum Action {
 }
 
 impl Action {
+    /// Path of the entry the action applies to.
+    fn path(&self) -> &str {
+        match self {
+            Action::Upload(entry) | Action::DeleteRemote(entry) => &entry.path,
+        }
+    }
+
+    /// If the action uploads a file over [`MAX_UPLOAD_SIZE`], return its
+    /// size.
+    ///
+    /// The server would reject such a file only after receiving all of it,
+    /// and with an error it also uses for a site that is out of space.
+    fn oversize(&self) -> Option<u64> {
+        match self {
+            Action::Upload(Entry {
+                info: Some(info), ..
+            }) if info.size > MAX_UPLOAD_SIZE => Some(info.size),
+            _ => None,
+        }
+    }
+
     /// Apply the action to the client.
     fn apply(&self, client: &Client) -> Result<()> {
         log::info!("Action: {}", self);
@@ -299,6 +421,54 @@ mod tests {
             Action::Upload(local[2].clone()),        // new.txt
         ];
         assert_eq!(Action::make_strategy(local, remote), expected);
+    }
+
+    #[test]
+    fn skipped_summary() {
+        let mut s = Skipped::default();
+        assert_eq!(s.summary(), None);
+        s.file_type = 1;
+        assert_eq!(
+            s.summary().unwrap(),
+            "1 file whose type free accounts can't host"
+        );
+        s.file_type = 2;
+        s.too_large = 2;
+        assert_eq!(
+            s.summary().unwrap(),
+            "2 files whose types free accounts can't host, 2 files over the size limit"
+        );
+    }
+
+    #[test]
+    fn rejection_only_for_invalid_file_type() {
+        let api = |kind| {
+            anyhow::Error::from(neocities_client::Error::Api {
+                message: "msg".to_owned(),
+                kind,
+            })
+        };
+        assert_eq!(rejection(&api(ErrorKind::InvalidFileType)), Some("msg"));
+        // Out of space: every later upload would fail too.
+        assert!(rejection(&api(ErrorKind::TooLarge)).is_none());
+        assert!(rejection(&api(ErrorKind::InvalidAuth)).is_none());
+        assert!(rejection(&anyhow::anyhow!("io error")).is_none());
+    }
+
+    #[test]
+    fn oversize_only_for_uploads_over_the_limit() {
+        let sized = |size| Entry {
+            info: Some(FileInfo {
+                size,
+                sha1_sum: "h".to_owned(),
+            }),
+            ..file("big.bin", "h")
+        };
+        let limit = MAX_UPLOAD_SIZE;
+        assert_eq!(Action::Upload(sized(limit + 1)).oversize(), Some(limit + 1));
+        // The server accepts exactly the limit.
+        assert_eq!(Action::Upload(sized(limit)).oversize(), None);
+        assert_eq!(Action::DeleteRemote(sized(limit + 1)).oversize(), None);
     }
 
     #[test]

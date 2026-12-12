@@ -39,22 +39,26 @@ fn test_list() {
                 "path": "index.html",
                 "is_directory": false,
                 "size": 1023,
+                "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                 "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                 "sha1_hash": "c8aac06f343c962a24a7eb111aad739ff48b7fb1"
             }, {
                 "path": "not_found.html",
                 "is_directory": false,
                 "size": 271,
+                "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                 "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                 "sha1_hash": "cfdf0bda2557c322be78302da23c32fec72ffc0b"
             }, {
                 "path": "images",
                 "is_directory": true,
+                "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                 "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000"
             }, {
                 "path": "images/cat.png",
                 "is_directory": false,
                 "size": 16793,
+                "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                 "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                 "sha1_hash": "41fe08fc0dd44e79f799d03ece903e62be25dc7d"
             }]
@@ -149,6 +153,7 @@ fn test_list_multi_site() {
                 "path": "x.html",
                 "is_directory": false,
                 "size": 10,
+                "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                 "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                 "sha1_hash": "0000000000000000000000000000000000000000"
             }]

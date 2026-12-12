@@ -93,12 +93,10 @@ A configuration file might look like this:
 [site."site1"]
 auth = "username:password"
 path = "/path/to/site1"
-free_account = true
 
 [site."site2"]
 auth = "6f5902ac237024bdd0c176cb93063dc4" # An API key
 path = "/path/to/site2"
-free_account = false
 proxy = "http://localhost:8081"
 ```
 
@@ -107,8 +105,13 @@ proxy = "http://localhost:8081"
 * The `auth` field can be either a username:password pair or an API key. If it
 contains a colon, it’s assumed to be a username:password pair.
 
-* Setting `free_account` to `true` will make the tool to ignore file with
-extensions not allowed in free accounts when deploying.
+* Every local file is offered to the server, which decides what the site
+can host. Files it rejects because free accounts can't host their type are
+reported with a warning, and the deploy goes on. Files over the server's
+100 MB limit are skipped the same way, without being sent. Copies of skipped
+files already on the site are left untouched, not deleted. Each site ends
+with a summary of the skipped files. The old `free_account` key is
+deprecated and ignored; a warning is shown if it is present.
 
 ## .neocitiesignore
 
@@ -116,6 +119,14 @@ The `.neocitiesignore` file is a text file that specifies files and directories
 that will be ignored when deploying. It has the same syntax as `.gitignore` and
 works similarly to it: each `.neocitiesignore` file applies to the directory in
 which it resides and all its subdirectories.
+
+`.git`, `.env` and `.env.*` files and directories are never uploaded, as if
+every `.neocitiesignore` listed them. Like other ignored files, copies of them
+already on the site are deleted.
+
+Other files are uploaded even if they aren't meant to be public, and the
+server accepts any text file, even on free accounts. List anything private,
+such as scripts or notes, in a `.neocitiesignore`.
 
 ## Installation
 
