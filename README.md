@@ -93,12 +93,10 @@ A configuration file might look like this:
 [site."site1"]
 auth = "username:password"
 path = "/path/to/site1"
-free_account = true
 
 [site."site2"]
 auth = "6f5902ac237024bdd0c176cb93063dc4" # An API key
 path = "/path/to/site2"
-free_account = false
 proxy = "http://localhost:8081"
 ```
 
@@ -107,8 +105,10 @@ proxy = "http://localhost:8081"
 * The `auth` field can be either a username:password pair or an API key. If it
 contains a colon, it’s assumed to be a username:password pair.
 
-* Setting `free_account` to `true` will make the tool to ignore file with
-extensions not allowed in free accounts when deploying.
+* Whether the account is free or paid is detected automatically on every
+deploy, and files with extensions not allowed in free accounts are ignored
+for free accounts. The old `free_account` key is deprecated and ignored; a
+warning is shown if it is present.
 
 ## .neocitiesignore
 

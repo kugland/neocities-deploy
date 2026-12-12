@@ -42,6 +42,7 @@ fn test_deploy_uploads_and_deletes() {
 
     // ----- mock server -----
     let mut server = Server::new();
+    let _info = common::mock_info(&mut server, true);
 
     let list_body = format!(
         r#"{{
@@ -123,6 +124,7 @@ fn test_deploy_no_changes_no_writes() {
     fs::write(local.path().join("only.txt"), body).unwrap();
 
     let mut server = Server::new();
+    let _info = common::mock_info(&mut server, true);
     let list_mock = server
         .mock("GET", "/list")
         .with_status(200)
@@ -167,6 +169,7 @@ fn test_deploy_ignore_errors_continues_to_next_site_after_list_failure() {
     fs::write(ok_dir.path().join("new.txt"), ok_content).unwrap();
 
     let mut server = Server::new();
+    let _info = common::mock_info(&mut server, true);
 
     let broken_list_mock = server
         .mock("GET", "/list")
@@ -222,6 +225,7 @@ fn test_deploy_ignore_errors_continues_after_action_failure() {
     fs::write(local.path().join("new.txt"), b"brand new file\n").unwrap();
 
     let mut server = Server::new();
+    let _info = common::mock_info(&mut server, true);
 
     let list_mock = server
         .mock("GET", "/list")
@@ -260,6 +264,7 @@ fn test_deploy_without_ignore_errors_aborts_on_action_failure() {
     fs::write(local.path().join("new.txt"), b"brand new file\n").unwrap();
 
     let mut server = Server::new();
+    let _info = common::mock_info(&mut server, true);
 
     let list_mock = server
         .mock("GET", "/list")
@@ -300,4 +305,80 @@ fn test_deploy_no_sites() {
     cmd.assert()
         .success()
         .stderr(predicates::str::contains("No sites to deploy"));
+}
+
+/// Run a deploy of a directory with `ok.txt` and `prog.exe` against a server
+/// that reports the given `supporter` value, and return the command output.
+/// `.txt` is allowed for free accounts, `.exe` is not.
+fn deploy_txt_and_exe(supporter: bool, config_extra: &str, expect_exe: bool) -> String {
+    let local = tempfile::tempdir().unwrap();
+    fs::write(local.path().join("ok.txt"), b"text file\n").unwrap();
+    fs::write(local.path().join("prog.exe"), b"binary file\n").unwrap();
+
+    let mut server = Server::new();
+    let info = common::mock_info(&mut server, supporter);
+    let list = server
+        .mock("GET", "/list")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","files":[]}"#)
+        .create();
+    let upload_txt = server
+        .mock("POST", "/upload")
+        .match_body(Matcher::Regex("text file".to_owned()))
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .expect(1)
+        .create();
+    // If `.exe` must not be uploaded, any request to this mock fails the
+    // assertion below.
+    let upload_exe = server
+        .mock("POST", "/upload")
+        .match_body(Matcher::Regex("binary file".to_owned()))
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .expect(usize::from(expect_exe))
+        .create();
+
+    let config = common::config_file("apikeyvalue", local.path());
+    if !config_extra.is_empty() {
+        let text = fs::read_to_string(config.path()).unwrap();
+        fs::write(config.path(), format!("{text}{config_extra}")).unwrap();
+    }
+
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("deploy")
+        .arg("--config")
+        .arg(config.path());
+    let output = cmd.assert().success().get_output().clone();
+
+    info.assert();
+    list.assert();
+    upload_txt.assert();
+    upload_exe.assert();
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn test_deploy_free_account_skips_disallowed_extensions() {
+    let stderr = deploy_txt_and_exe(false, "", false);
+    assert!(!stderr.contains("deprecated"), "{stderr}");
+}
+
+#[test]
+fn test_deploy_supporter_uploads_all_extensions() {
+    deploy_txt_and_exe(true, "", true);
+}
+
+#[test]
+fn test_deploy_deprecated_free_account_key_is_ignored_and_warned() {
+    // `free_account = true` would have hidden `.exe`, but the server says
+    // the account is a supporter, so it must be uploaded anyway.
+    let stderr = deploy_txt_and_exe(true, "free_account = true\n", true);
+    assert!(stderr.contains("free_account"), "{stderr}");
+    assert!(stderr.contains("deprecated"), "{stderr}");
 }

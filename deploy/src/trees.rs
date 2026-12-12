@@ -132,7 +132,7 @@ pub fn remote_tree(list: &[ListEntry]) -> Result<Vec<Entry>> {
 }
 
 /// Create a local file tree from a path.
-pub fn local_tree(root: impl Into<PathBuf>, free_account: bool) -> Result<Vec<Entry>> {
+pub fn local_tree(root: impl Into<PathBuf>, supporter: bool) -> Result<Vec<Entry>> {
     let root = root.into().canonicalize()?;
 
     let walk = ignore::WalkBuilder::new(&root)
@@ -149,7 +149,7 @@ pub fn local_tree(root: impl Into<PathBuf>, free_account: bool) -> Result<Vec<En
         .map(|e| Entry::local(&root, &e?))
         .filter_ok(|e| !e.path.is_empty())
         .filter_ok(|e| !e.local_path.as_ref().unwrap().ends_with(NEOCITIES_IGNORE))
-        .filter_ok(|e| !e.is_file() || Client::has_allowed_extension(free_account, &e.path))
+        .filter_ok(|e| !e.is_file() || Client::has_allowed_extension(!supporter, &e.path))
         .try_collect()?;
 
     tree.sort_by(|a, b| a.path.cmp(&b.path));
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn test_local_tree() {
         let root = create_local_tree();
-        let tree = local_tree(root.path(), false).unwrap();
+        let tree = local_tree(root.path(), true).unwrap();
         assert_equal(
             tree.iter().map(|e| &e.path),
             ["empty", "hello", "hello.txt", "subdir", "subdir/goodbye"],
@@ -216,9 +216,9 @@ mod tests {
     }
 
     #[test]
-    fn test_local_tree_free_account() {
+    fn test_local_tree_non_supporter() {
         let root = create_local_tree();
-        let tree = local_tree(root.path(), true).unwrap();
+        let tree = local_tree(root.path(), false).unwrap();
         assert_equal(
             tree.iter().map(|e| e.path.clone()),
             ["empty", "hello.txt", "subdir"],

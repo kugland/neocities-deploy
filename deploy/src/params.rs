@@ -139,7 +139,9 @@ pub struct Config {
 pub struct Site {
     /// Authentication method to use.
     pub auth: Auth,
-    /// Whether the account is free or paid.
+    /// Deprecated and ignored: whether the account is free or paid is now
+    /// detected automatically. Kept so that old configuration files still
+    /// load; a warning is logged when it is present.
     pub free_account: Option<bool>,
     /// Path to the local directory.
     pub path: String,
