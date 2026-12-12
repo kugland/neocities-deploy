@@ -569,6 +569,75 @@ mod tests {
         );
     }
 
+    /// Extract the boundary from a `multipart/form-data` content type.
+    fn boundary_of(content_type: &str) -> &str {
+        content_type
+            .strip_prefix("multipart/form-data; boundary=")
+            .expect("unexpected content type")
+    }
+
+    #[test]
+    fn multipart_content_type_boundary_matches_body() {
+        let (content_type, body) = encode_multipart_form(&[("a.txt", b"A"), ("b.txt", b"B")]);
+        let boundary = boundary_of(&content_type);
+        assert_eq!(boundary.len(), 68);
+        assert_eq!(&boundary[..36], "-".repeat(36));
+        assert!(boundary[36..].bytes().all(|b| b.is_ascii_hexdigit()));
+        let expected = format!(
+            "--{boundary}\r\n\
+             Content-Disposition: form-data; name=\"a.txt\"; filename=\"file\"\r\n\
+             Content-Type: application/octet-stream\r\n\r\nA\r\n\
+             --{boundary}\r\n\
+             Content-Disposition: form-data; name=\"b.txt\"; filename=\"file\"\r\n\
+             Content-Type: application/octet-stream\r\n\r\nB\r\n\
+             --{boundary}--\r\n"
+        );
+        assert_eq!(body, expected.as_bytes());
+    }
+
+    #[test]
+    fn multipart_no_files_is_only_closing_delimiter() {
+        let (content_type, body) = encode_multipart_form(&[]);
+        let boundary = boundary_of(&content_type);
+        assert_eq!(body, format!("--{boundary}--\r\n").as_bytes());
+    }
+
+    #[test]
+    fn multipart_preserves_binary_content() {
+        let content: Vec<u8> = (0..=255).collect();
+        let (content_type, body) = encode_multipart_form(&[("bin", &content)]);
+        let boundary = boundary_of(&content_type);
+        let header = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"bin\"; filename=\"file\"\r\n\
+             Content-Type: application/octet-stream\r\n\r\n"
+        );
+        let footer = format!("\r\n--{boundary}--\r\n");
+        assert_eq!(body.len(), header.len() + content.len() + footer.len());
+        assert!(body.starts_with(header.as_bytes()));
+        assert!(body.ends_with(footer.as_bytes()));
+        assert_eq!(&body[header.len()..header.len() + content.len()], content);
+    }
+
+    #[test]
+    fn multipart_escapes_special_characters_in_names() {
+        let (_, body) = encode_multipart_form(&[("a\"b\r\nc.txt", b"x")]);
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.contains("name=\"a%22b%0D%0Ac.txt\"; filename=\"file\""));
+        // No raw quote, CR or LF may leak into the header line.
+        let header_line = body.lines().nth(1).unwrap();
+        assert_eq!(
+            header_line,
+            "Content-Disposition: form-data; name=\"a%22b%0D%0Ac.txt\"; filename=\"file\""
+        );
+    }
+
+    #[test]
+    fn multipart_boundary_differs_between_calls() {
+        let boundaries: std::collections::HashSet<_> =
+            (0..100).map(|_| encode_multipart_form(&[]).0).collect();
+        assert_eq!(boundaries.len(), 100);
+    }
+
     #[test]
     fn upload_ok() {
         let content_type =
