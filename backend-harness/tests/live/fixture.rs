@@ -19,9 +19,6 @@
 //! The stack fixture: boots the compose stack once per test binary, builds
 //! the CLI, and seeds sites.
 
-// Removed once the contract checks and scenarios use the whole API.
-#![expect(dead_code, reason = "used by later contract checks and scenarios")]
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
