@@ -136,10 +136,25 @@ by 201 days, so password auth on `/api/key` is refused.
 
 ## Known blind spots
 
-The harness differs from production in a few accepted ways: no ClamAV, no
-Sidekiq worker, plain HTTP and no CDN. See
-[Known blind spots](../docs/superpowers/specs/2026-12-12-live-backend-tests-design.md#known-blind-spots)
-in the spec.
+The harness differs from production in a few ways, each accepted on purpose:
+
+- **No ClamAV** (`CI=true` skips the scan). The only behaviour lost is
+  rejecting a matched threat, which reaches the client as
+  `invalid_file_type`; the rejected-type scenario covers that response. If
+  upstream stops honouring `CI` for the scan, the drift run fails and points
+  at it.
+- **No Sidekiq worker.** Thumbnails, screenshots, cache purges and emails are
+  queued and never run. None of them affects `list`, `info`, `upload`,
+  `delete` or `key`.
+- **Plain HTTP straight to puma.** TLS, the front proxy's body-size and
+  timeout limits, and the CDN aren't exercised. The mock tests don't
+  exercise them either.
+- **`CI=true` also skips** hCaptcha and the disposable-email MX lookup.
+  Neither is on the API path.
+
+`RACK_ENV=production` keeps the production error shape: an unhandled
+exception comes back as the app's JSON `server_error`, not Sinatra's HTML
+debug page.
 
 ## Adding a test
 

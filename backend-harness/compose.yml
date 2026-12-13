@@ -1,4 +1,4 @@
-# Backend harness for the live-backend tests. See README.md and the spec's
+# Backend harness for the live-backend tests. See README.md, including its
 # "Known blind spots". The upstream pin is the NEOCITIES_REF default below
 # (3 places, bumped together by Renovate).
 services:
@@ -25,7 +25,7 @@ services:
         upstream: "https://github.com/neocities/neocities.git#${NEOCITIES_REF:-90478bca9a04e94a718f425b167b3329f4546783}"
     environment:
       CI: "true" # loads config.yml.ci; skips ClamAV (blind spot)
-      RACK_ENV: production # production error shape; see spec "First plan step"
+      RACK_ENV: production # unhandled errors come back as JSON server_error, as in production
     # No Sidekiq worker service: background jobs are queued, never run (blind spot).
     command: bundle exec puma -b tcp://0.0.0.0:9292 config.ru
     ports: ["127.0.0.1::9292"]
