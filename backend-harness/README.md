@@ -1,22 +1,21 @@
 # Live-backend tests
 
-This directory holds the **live-backend tests**: `neocities-deploy` and
-`neocities-client` running against a real Neocities backend in containers.
-The app is built from a pinned upstream commit, with Postgres and Redis
-alongside it.
+This directory contains integration tests that run `neocities-deploy` and
+`neocities-client` against a real Neocities backend in containers. The app is
+built from a pinned upstream commit and runs with PostgreSQL and Redis.
 
 The mock tests in `deploy/tests` and `client/` check what the CLI sends and
-how it reacts to canned responses. The live tests check what the real server
+how it handles mocked responses. The live tests check what the real server
 does with those requests.
 
 Layout:
 
-- `compose.yml`, `Dockerfile` and `config.yml.ci`: the stack.
-- `seed.rb`: creates one site through upstream's own `Site` model.
-- `tests/live/`: a standalone test crate with one test binary. It has its own
-  `Cargo.lock` and MSRV (1.89), separate from the product workspace.
-- `sync-lock.sh`: brings this crate's `Cargo.lock` in line with the product's
-  (see [Running](#running)).
+- `compose.yml`, `Dockerfile` and `config.yml.ci`: Docker configuration.
+- `seed.rb`: creates a site using upstream's own `Site` model.
+- `tests/live/`: a standalone test crate with a single test binary. It has its
+  own `Cargo.lock` and MSRV (1.89), separate from the product workspace.
+- `sync-lock.sh`: synchronises the harness's `Cargo.lock` with the workspace
+  lockfile (see [Running](#running)).
 
 ## Prerequisites
 
@@ -29,17 +28,18 @@ You need a running Docker daemon and the `docker compose` CLI on the host.
 
 Podman is untested and unsupported.
 
-The test fixture talks to the daemon through testcontainers, which ignores
-Docker contexts. It finds the standard socket paths (including Docker
-Desktop's and rootless Docker's) on its own. With colima, OrbStack or any
-other context-based setup, point `DOCKER_HOST` at the active context first:
+The test fixture connects to the daemon through testcontainers, which ignores
+Docker contexts. It automatically detects the standard Docker socket paths,
+including those used by Docker Desktop and rootless Docker. With colima,
+OrbStack or any other context-based setup, set `DOCKER_HOST` to the active
+context first:
 
 ```sh
 export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
 ```
 
-Without Docker, the live tests **fail** with a message pointing here. They
-are never skipped.
+If Docker is unavailable, the tests fail with a message referring to this
+document. They are never skipped.
 
 ## Running
 
@@ -56,60 +56,64 @@ backend-harness/sync-lock.sh &&
   cargo test --locked --manifest-path backend-harness/Cargo.toml
 ```
 
-`sync-lock.sh` runs first, in `live-test` and in CI. It does two things:
+`sync-lock.sh` runs first, both in `live-test` and in CI. It does two things:
 
-- It absorbs product changes that would otherwise trip `--locked`, such as a
-  version bump or a dependency added to or removed from the client.
+- It updates the lockfile to account for changes to the product workspace
+  that would otherwise cause `--locked` to fail, such as a version bump or a
+  dependency added to or removed from the client.
 - It pins every crate the client uses at runtime to the version in the
-  product's `Cargo.lock`, so the contract tests exercise the client as it
-  ships. Crates only the harness uses keep their locked versions. A few can't
-  follow when the harness's own dependencies need newer ones; the script
-  lists those.
+  product's `Cargo.lock`, so the tests use the same dependency versions as the
+  released client. Crates used only by the harness keep their locked versions.
+  Some dependencies cannot be pinned because the harness requires newer
+  versions; the script lists those.
 
-So `live-test` may leave `backend-harness/Cargo.lock` modified. Commit it
-with the change that caused it, or leave it: CI runs the same sync.
+Running `live-test` may leave `backend-harness/Cargo.lock` modified. You can
+commit it along with the change that caused it, or leave it as is, since CI
+runs the same sync.
 
-Pass a test-name filter to run a subset, e.g. `live-test contract::` or
-`live-test scenarios::deploy_mirrors_tree`. cargo-nextest is unsupported: the
-stack fixture boots once per test binary, and nextest runs each test in its
-own process.
+Pass a test name filter to run a subset, e.g. `live-test contract::` or
+`live-test scenarios::deploy_mirrors_tree`. cargo-nextest is unsupported:
+the fixture starts the containers once per test binary, whereas nextest runs
+each test in its own process.
 
-## First run and pin bumps
+## Initial build and subsequent runs
 
 The first run builds the app image from the upstream commit, which takes
-roughly 70–100 s. After that the stack stays up between runs, and a warm run
-of the whole suite takes about 15 s.
+roughly 70 to 100 s. The containers then stay up between runs, and subsequent
+runs of the full test suite take about 15 s.
 
-Every test seeds its own uniquely named site, so data left from earlier runs
-does no harm. Postgres and Redis keep their data on tmpfs, and both are
-recreated empty when the upstream pin changes.
+Each test seeds its own uniquely named site, so data from previous runs does
+not interfere with the tests. PostgreSQL and Redis keep their data on tmpfs,
+and both are recreated empty when the upstream pin changes.
 
-## Several checkouts
+## Concurrent runs across checkouts
 
-There's one stack per machine, shared by every checkout and worktree. Runs
-from checkouts with identical `backend-harness/` files can overlap: they
-build the same image and leave the running containers alone.
+A single set of containers is shared by every checkout and worktree on the
+machine. Runs from checkouts with identical `backend-harness/` files can
+overlap, since they build the same image and leave the running containers
+alone.
 
-A checkout whose harness differs (another pin, or edits to `compose.yml`,
-`Dockerfile`, `config.yml.ci` or `seed.rb`) rebuilds the stack when its run
-starts. That restarts the app, and on a pin change empties the database,
-under any run still in progress. Let such runs finish one at a time.
+A checkout whose harness differs (a different pin, or changes to
+`compose.yml`, `Dockerfile`, `config.yml.ci` or `seed.rb`) rebuilds the
+containers when its run starts. This restarts the app, and on a pin change
+also empties the database, even if runs from other checkouts are still going.
+Run these checkouts sequentially to avoid interrupting tests in progress.
 
 ## Resetting and logs
 
-Remove the stack and its data:
+To remove the containers and their data:
 
 ```sh
 live-down    # or: docker compose -p neocities-deploy-live down -v
 ```
 
-Read the server's logs:
+To read the server's logs:
 
 ```sh
 docker compose -p neocities-deploy-live logs
 ```
 
-## Another upstream commit
+## Testing a different upstream commit
 
 To test against a different upstream commit, pass its full 40-character SHA:
 
@@ -117,13 +121,13 @@ To test against a different upstream commit, pass its full 40-character SHA:
 NEOCITIES_REF=<full 40-hex sha> live-test
 ```
 
-The pin itself is the `NEOCITIES_REF` default in `compose.yml`. It appears
-three times there, and Renovate bumps all three together. CI also runs the
-suite against upstream `master` twice a week.
+The upstream commit is specified by the `NEOCITIES_REF` default in
+`compose.yml`. It appears there three times, and Renovate updates all three
+together. CI also runs the suite against upstream `master` twice a week.
 
-## Seeding by hand
+## Manual seeding
 
-With the stack up, create a site and print its credentials as JSON:
+With the containers running, create a site and print its credentials as JSON:
 
 ```sh
 docker compose -p neocities-deploy-live -f backend-harness/compose.yml \
@@ -131,37 +135,37 @@ docker compose -p neocities-deploy-live -f backend-harness/compose.yml \
 ```
 
 `--supporter` makes it a supporter site. `--stale` backdates its last update
-by 201 days, so password auth on `/api/key` is refused.
+by 201 days, which causes password authentication on `/api/key` to be
+refused.
 
-## Known blind spots
+## Limitations
 
-The harness differs from production in a few ways, each accepted on purpose:
+The test environment differs from production in the following respects:
 
-- **No ClamAV** (`CI=true` skips the scan). The only behaviour lost is
-  rejecting a matched threat, which reaches the client as
+- No ClamAV (`CI=true` skips the scan). This prevents testing the
+  rejection of a detected threat, which the client receives as
   `invalid_file_type`; the rejected-type scenario covers that response. If
-  upstream stops honouring `CI` for the scan, the drift run fails and points
-  at it.
-- **No Sidekiq worker.** Thumbnails, screenshots, cache purges and emails are
-  queued and never run. None of them affects `list`, `info`, `upload`,
+  upstream stops honouring `CI` for the scan, the scheduled CI run against
+  upstream `master` will fail.
+- No Sidekiq worker. Thumbnails, screenshots, cache purges and emails are
+  queued but never processed. None of them affects `list`, `info`, `upload`,
   `delete` or `key`.
-- **Plain HTTP straight to puma.** TLS, the front proxy's body-size and
-  timeout limits, and the CDN aren't exercised. The mock tests don't
-  exercise them either.
-- **`CI=true` also skips** hCaptcha and the disposable-email MX lookup.
-  Neither is on the API path.
+- Plain HTTP directly to Puma. TLS, the front proxy's body size and
+  timeout limits, and the CDN aren't tested.
+- `CI=true` also skips hCaptcha and the disposable-email MX lookup. Neither
+  is on the API path.
 
-`RACK_ENV=production` keeps the production error shape: an unhandled
-exception comes back as the app's JSON `server_error`, not Sinatra's HTML
-debug page.
+`RACK_ENV=production` preserves the production error response format: an
+unhandled exception returns the app's JSON `server_error` rather than
+Sinatra's HTML debug page.
 
 ## Adding a test
 
-A live test earns its place only if it checks a server behaviour or contract
-that a mock can't. Everything else belongs in the mock tests.
+Use live tests for server behaviour that cannot be verified with mocks. Use
+mock tests for everything else.
 
-- Per-endpoint checks of the client go in `tests/live/contract.rs`.
-- End-to-end runs of the CLI go in `tests/live/scenarios.rs`.
+- Per-endpoint client checks go in `tests/live/contract.rs`.
+- End-to-end CLI runs go in `tests/live/scenarios.rs`.
 
-Seed a fresh site with `fixture::seed_site` in every test, and never share
-one between tests.
+Seed a fresh site with `fixture::seed_site` in every test, and don't share
+sites between tests.
