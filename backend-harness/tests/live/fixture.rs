@@ -22,9 +22,10 @@
 use std::collections::BTreeSet;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
-use std::{env, fs, thread};
+use std::time::{Duration, Instant};
+use std::{env, fs, io, thread};
 
 use neocities_client::{Auth, Client};
 use serde::Deserialize;
@@ -32,6 +33,10 @@ use testcontainers::compose::DockerCompose;
 
 /// The compose project; fixed so a warm stack is reused across runs.
 const PROJECT: &str = "neocities-deploy-live";
+
+/// How long each preflight command may take; a hung daemon fails instead of
+/// hanging every test.
+const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The files upstream creates on every new site.
 pub const DEFAULT_FILES: [&str; 5] = [
@@ -129,7 +134,7 @@ fn compose_handle() -> ManuallyDrop<DockerCompose> {
 }
 
 fn init_fixture() -> Result<Fixture, String> {
-    preflight("docker")?;
+    preflight("docker", PREFLIGHT_TIMEOUT)?;
     let cli_build = thread::spawn(build_cli);
 
     let runtime = tokio::runtime::Runtime::new().map_err(|e| format!("tokio runtime: {e}"))?;
@@ -275,7 +280,7 @@ pub fn cli(config: &Path) -> Command {
 }
 
 /// Checks that the `docker compose` CLI exists and the daemon answers.
-fn preflight(docker: &str) -> Result<(), String> {
+fn preflight(docker: &str, timeout: Duration) -> Result<(), String> {
     let fail = |detail: String| {
         format!(
             "live-backend tests need Docker with the `docker compose` CLI and a running daemon \
@@ -286,15 +291,41 @@ fn preflight(docker: &str) -> Result<(), String> {
         &["compose", "version"][..],
         &["info", "--format", "{{.ServerVersion}}"],
     ] {
-        let out = Command::new(docker)
-            .args(args)
-            .output()
-            .map_err(|e| fail(format!("`{docker} {}`: {e}", args.join(" "))))?;
+        let command = format!("`{docker} {}`", args.join(" "));
+        let mut cmd = Command::new(docker);
+        cmd.args(args);
+        let out = output_within(&mut cmd, timeout)
+            .map_err(|e| fail(format!("{command}: {e}")))?
+            .ok_or_else(|| {
+                fail(format!(
+                    "{command} timed out after {timeout:?}; is the daemon stuck?"
+                ))
+            })?;
         if !out.status.success() {
             return Err(fail(String::from_utf8_lossy(&out.stderr).trim().to_owned()));
         }
     }
     Ok(())
+}
+
+/// Runs `cmd` to completion, or kills it and returns `None` after `timeout`.
+/// Meant for commands with little output: a full pipe would block the child.
+fn output_within(cmd: &mut Command, timeout: Duration) -> io::Result<Option<Output>> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let deadline = Instant::now() + timeout;
+    while child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            child.kill()?;
+            child.wait()?;
+            return Ok(None);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().map(Some)
 }
 
 /// Parses the seed's last non-empty stdout line; gem noise may precede it.
@@ -391,8 +422,29 @@ mod tests {
 
     #[test]
     fn preflight_reports_missing_docker() {
-        let err = preflight("definitely-not-docker-7f3a").unwrap_err();
+        let err = preflight("definitely-not-docker-7f3a", PREFLIGHT_TIMEOUT).unwrap_err();
         assert!(err.contains("docker compose"), "{err}");
+        assert!(err.contains("backend-harness/README.md"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preflight_times_out_on_a_hung_daemon() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let docker = dir.path().join("docker");
+        fs::write(&docker, "#!/bin/sh\nexec sleep 3\n").unwrap();
+        fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let start = Instant::now();
+        let err = preflight(docker.to_str().unwrap(), Duration::from_millis(300)).unwrap_err();
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "took {:?}",
+            start.elapsed()
+        );
+        assert!(err.contains("timed out"), "{err}");
         assert!(err.contains("backend-harness/README.md"), "{err}");
     }
 
