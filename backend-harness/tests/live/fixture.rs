@@ -20,6 +20,7 @@
 //! the CLI, and seeds sites.
 
 use std::collections::BTreeSet;
+use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -85,7 +86,7 @@ impl SeedSite {
 struct Fixture {
     // Kept alive with the stack: the compose handle belongs to this runtime.
     _runtime: tokio::runtime::Runtime,
-    _compose: DockerCompose,
+    _compose: ManuallyDrop<DockerCompose>,
     port: u16,
     cli: PathBuf,
 }
@@ -114,18 +115,26 @@ fn compose_cli() -> Command {
     cmd
 }
 
+/// The testcontainers handle for the stack, never dropped: its `Drop` would
+/// run `docker compose down -v`. The stack stays up on success (warm reruns)
+/// and on failure (so its logs can be read); `live-down` removes it.
+fn compose_handle() -> ManuallyDrop<DockerCompose> {
+    let compose = DockerCompose::with_local_client(&[compose_file()])
+        .with_project_name(PROJECT)
+        .with_build(true);
+    ManuallyDrop::new(match env::var("NEOCITIES_REF") {
+        Ok(rev) => compose.with_env("NEOCITIES_REF", rev),
+        Err(_) => compose,
+    })
+}
+
 fn init_fixture() -> Result<Fixture, String> {
     preflight("docker")?;
     let cli_build = thread::spawn(build_cli);
 
     let runtime = tokio::runtime::Runtime::new().map_err(|e| format!("tokio runtime: {e}"))?;
     let (compose, port) = runtime.block_on(async {
-        let mut compose = DockerCompose::with_local_client(&[compose_file()])
-            .with_project_name(PROJECT)
-            .with_build(true);
-        if let Ok(rev) = env::var("NEOCITIES_REF") {
-            compose = compose.with_env("NEOCITIES_REF", rev);
-        }
+        let mut compose = compose_handle();
         compose
             .up()
             .await
@@ -395,6 +404,14 @@ mod tests {
             args,
             ["--api-url", "http://127.0.0.1:1/api", "--config", "/c.toml"]
         );
+    }
+
+    /// testcontainers' `Drop` runs `docker compose down -v` (and panics
+    /// outside a runtime). An init error after `up` must keep the stack and
+    /// its logs, and must reach the tests as an `Err`, not a panic.
+    #[test]
+    fn compose_handle_is_never_torn_down() {
+        let _handle = compose_handle(); // dropped at the end of this scope
     }
 
     #[test]
