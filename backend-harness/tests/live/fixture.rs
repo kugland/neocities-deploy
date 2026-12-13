@@ -200,7 +200,9 @@ fn build_cli() -> Result<PathBuf, String> {
             "--manifest-path",
         ])
         .arg(&manifest)
-        .arg("--message-format=json")
+        // Plain `json` would put rustc's errors on stdout, where only the
+        // artifact path is read; this way cargo renders them on stderr.
+        .arg("--message-format=json-render-diagnostics")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("running {cargo}: {e}"))?;
