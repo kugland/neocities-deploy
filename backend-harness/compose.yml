@@ -27,9 +27,6 @@ services:
     # No Sidekiq worker service: background jobs are queued, never run (blind spot).
     command: bundle exec puma -b tcp://0.0.0.0:9292 config.ru
     ports: ["127.0.0.1::9292"]
-    volumes:
-      - ./config.yml.ci:/app/config.yml.ci:ro
-      - ./seed.rb:/harness/seed.rb:ro
     healthcheck:
       # A JSON site_not_found proves routing, API code and a DB query work.
       test: ["CMD-SHELL", "curl -s 'http://localhost:9292/api/info?sitename=harness-healthcheck' | grep -q site_not_found"]

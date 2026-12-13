@@ -31,7 +31,9 @@ use neocities_client::{Auth, Client};
 use serde::Deserialize;
 use testcontainers::compose::DockerCompose;
 
-/// The compose project; fixed so a warm stack is reused across runs.
+/// The compose project; fixed so a warm stack is reused across runs. Every
+/// checkout shares it, so runs from worktrees whose harness differs (another
+/// pin, or edited harness files) must not overlap: see the README.
 const PROJECT: &str = "neocities-deploy-live";
 
 /// How long each preflight command may take; a hung daemon fails instead of

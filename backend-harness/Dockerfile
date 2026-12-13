@@ -7,3 +7,8 @@ COPY --from=upstream Gemfile Gemfile.lock ./
 RUN gem install bundler -v "$(awk '/^BUNDLED WITH/ { getline; print $1 }' Gemfile.lock)" \
  && bundle install -j"$(nproc)"
 COPY --from=upstream . .
+# Baked in, not bind-mounted: a mount's source is the checkout's path, so
+# every worktree would see a different `app` config and recreate the shared
+# container under another worktree's run.
+COPY config.yml.ci /app/config.yml.ci
+COPY seed.rb /harness/seed.rb

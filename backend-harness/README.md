@@ -85,6 +85,17 @@ Every test seeds its own uniquely named site, so data left from earlier runs
 does no harm. The database lives on a tmpfs and is recreated empty when the
 upstream pin changes.
 
+## Several checkouts
+
+There's one stack per machine, shared by every checkout and worktree. Runs
+from checkouts with identical `backend-harness/` files can overlap: they
+build the same image and leave the running containers alone.
+
+A checkout whose harness differs (another pin, or edits to `compose.yml`,
+`Dockerfile`, `config.yml.ci` or `seed.rb`) rebuilds the stack when its run
+starts. That restarts the app, and on a pin change empties the database,
+under any run still in progress. Let such runs finish one at a time.
+
 ## Resetting and logs
 
 Remove the stack and its data:
