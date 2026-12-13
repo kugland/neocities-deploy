@@ -442,7 +442,16 @@ mod tests {
         fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
 
         let start = Instant::now();
-        let err = preflight(docker.to_str().unwrap(), Duration::from_millis(300)).unwrap_err();
+        let mut err = String::new();
+        // Another thread forking while `fs::write` held the script open makes
+        // exec fail with ETXTBSY until that child execs; it clears quickly.
+        for _ in 0..50 {
+            err = preflight(docker.to_str().unwrap(), Duration::from_millis(300)).unwrap_err();
+            if !err.contains("Text file busy") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
         assert!(
             start.elapsed() < Duration::from_secs(2),
             "took {:?}",
