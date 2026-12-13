@@ -50,12 +50,13 @@ jobs:
       - name: Run the live-backend tests
         run: cargo test --locked --manifest-path backend-harness/Cargo.toml
       - name: Run clippy on the harness
+        if: ${{ !cancelled() }} # Lint results matter even when the tests are red.
         run: cargo clippy --locked --manifest-path backend-harness/Cargo.toml --all-targets -- --deny warnings
       - name: Dump the stack's logs
         if: failure()
         run: docker compose -p neocities-deploy-live logs --no-color --timestamps
       - name: Summarize the drift run
-        if: always() && env.DRIFT == 'true'
+        if: always() && env.DRIFT == 'true' && env.NEOCITIES_REF != ''
         run: |
           {
             echo "Upstream master: \`$NEOCITIES_REF\`"
