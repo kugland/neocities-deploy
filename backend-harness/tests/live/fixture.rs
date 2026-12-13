@@ -148,20 +148,7 @@ fn init_fixture() -> Result<Fixture, String> {
         Ok::<_, String>((compose, port))
     })?;
 
-    // Password auth is rate-limited per IP in Redis; a warm stack keeps the
-    // count.
-    let out = compose_cli()
-        .args(["exec", "-T", "redis", "redis-cli", "EVAL"])
-        .arg("for _,k in ipairs(redis.call('keys',ARGV[1])) do redis.call('del',k) end")
-        .args(["0", "non_signin_password_auth:*"])
-        .output()
-        .map_err(|e| format!("clearing rate limits: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "clearing rate limits: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
+    reset_rate_limits()?;
 
     let cli = cli_build
         .join()
@@ -172,6 +159,25 @@ fn init_fixture() -> Result<Fixture, String> {
         port,
         cli,
     })
+}
+
+/// Clears upstream's failed-password counters. Password auth is rate-limited
+/// per IP and per account in Redis, and a warm stack keeps the counts.
+fn reset_rate_limits() -> Result<(), String> {
+    let out = compose_cli()
+        .args(["exec", "-T", "redis", "redis-cli", "EVAL"])
+        .arg("for _,k in ipairs(redis.call('keys',ARGV[1])) do redis.call('del',k) end")
+        // Upstream stores them through `Redis::Namespace.new :cache`.
+        .args(["0", "cache:non_signin_password_auth:*"])
+        .output()
+        .map_err(|e| format!("clearing rate limits: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "clearing rate limits: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(())
 }
 
 /// Builds the CLI from the product workspace with the developer's toolchain.
@@ -340,6 +346,41 @@ fn seed_sites_are_unique() {
     );
     assert_ne!(a.username, b.username);
     assert!(a.username.starts_with("lt-") && b.username.starts_with("lt-"));
+}
+
+/// Redis keys matching `pattern`, whatever namespace upstream puts them in.
+fn redis_keys(pattern: &str) -> Vec<String> {
+    let out = compose_cli()
+        .args(["exec", "-T", "redis", "redis-cli", "--raw", "KEYS", pattern])
+        .output()
+        .expect("running redis-cli");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // `--raw` prints one blank line when nothing matches.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout
+        .lines()
+        .filter(|k| !k.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn rate_limit_reset_clears_failed_password_attempts() {
+    let site = seed_site(SeedOptions::default());
+    let wrong = client_with(Auth::Credentials(site.username.clone(), "wrong".to_owned()));
+    assert!(wrong.key().is_err());
+    let pattern = "*non_signin_password_auth:*";
+    assert!(
+        !redis_keys(pattern).is_empty(),
+        "the failed attempt wasn't recorded"
+    );
+
+    reset_rate_limits().unwrap();
+    assert_eq!(redis_keys(pattern), Vec::<String>::new());
 }
 
 #[cfg(test)]
