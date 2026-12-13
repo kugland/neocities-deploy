@@ -82,8 +82,8 @@ roughly 70–100 s. After that the stack stays up between runs, and a warm run
 of the whole suite takes about 15 s.
 
 Every test seeds its own uniquely named site, so data left from earlier runs
-does no harm. The database lives on a tmpfs and is recreated empty when the
-upstream pin changes.
+does no harm. Postgres and Redis keep their data on tmpfs, and both are
+recreated empty when the upstream pin changes.
 
 ## Several checkouts
 

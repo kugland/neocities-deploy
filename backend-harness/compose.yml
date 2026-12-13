@@ -7,7 +7,7 @@ services:
     environment:
       POSTGRES_DB: ci_test
       POSTGRES_PASSWORD: citestpassword
-      # Changes with the pin, so a pin change recreates the db empty.
+      # Changes with the pin, so a pin change recreates db and redis empty.
       HARNESS_UPSTREAM_REF: ${NEOCITIES_REF:-90478bca9a04e94a718f425b167b3329f4546783}
     tmpfs: [/var/lib/postgresql/data]
     healthcheck: { test: pg_isready -U postgres, interval: 2s, retries: 30 }
@@ -15,6 +15,8 @@ services:
     image: redis:7
     environment:
       HARNESS_UPSTREAM_REF: ${NEOCITIES_REF:-90478bca9a04e94a718f425b167b3329f4546783}
+    # Without it, the image's /data volume would survive the recreation.
+    tmpfs: [/data]
     healthcheck: { test: redis-cli ping, interval: 2s, retries: 30 }
   app:
     build:
