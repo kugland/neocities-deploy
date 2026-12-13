@@ -10,6 +10,22 @@
   "platformAutomerge": true,
   "minimumReleaseAge": "7 days",
   "internalChecksFilter": "strict",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Upstream pin of the backend harness (3 occurrences, bumped together)",
+      "managerFilePatterns": [
+        "/^backend-harness/compose\\.yml$/"
+      ],
+      "matchStrings": [
+        "NEOCITIES_REF:-(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "currentValueTemplate": "master",
+      "depNameTemplate": "neocities/neocities",
+      "packageNameTemplate": "https://github.com/neocities/neocities",
+      "datasourceTemplate": "git-refs"
+    }
+  ],
   "packageRules": [
     {
       "description": "Pinning an action to its current digest changes nothing; don't delay it",
@@ -38,6 +54,28 @@
       "description": "GitHub Actions run with repository access; always merge by hand",
       "matchManagers": [
         "github-actions"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "git-refs has no timestamps, so the global soak would hold this forever; a human judges every upstream bump",
+      "matchDepNames": [
+        "neocities/neocities"
+      ],
+      "minimumReleaseAge": null,
+      "schedule": [
+        "before 6am on monday"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Images under the backend change the backend; merge by hand",
+      "matchManagers": [
+        "docker-compose",
+        "dockerfile"
+      ],
+      "matchFileNames": [
+        "backend-harness/**"
       ],
       "automerge": false
     }

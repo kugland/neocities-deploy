@@ -1,0 +1,67 @@
+name: Live backend
+
+# Runs the CLI and client against a containerized Neocities backend
+# (backend-harness/). Called from ci.yml on every code change at the pinned
+# upstream commit; on schedule (and by default on manual dispatch) it builds
+# upstream master instead, to catch drift before it reaches the pin.
+
+on:
+  workflow_call: {}
+  schedule:
+    - cron: "17 5 * * 2,5"
+  workflow_dispatch:
+    inputs:
+      drift:
+        description: "Build upstream master instead of the pin"
+        type: boolean
+        default: true
+
+# No top-level concurrency: inside a called workflow, github.workflow is the
+# caller's name, so a group here would collide with the caller's own group.
+
+permissions:
+  contents: read
+
+jobs:
+  live-backend:
+    name: "Live backend"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DRIFT: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.drift == true) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # master
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Resolve upstream master
+        if: env.DRIFT == 'true'
+        run: |
+          set -euo pipefail
+          ref="$(git ls-remote https://github.com/neocities/neocities refs/heads/master | cut -f1)"
+          if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "🚨 Could not resolve upstream master (got '$ref')"
+            exit 1
+          fi
+          pin="$(grep -oE 'NEOCITIES_REF:-[0-9a-f]{40}' backend-harness/compose.yml | head -1 | cut -d- -f2)"
+          echo "NEOCITIES_REF=$ref" >> "$GITHUB_ENV"
+          echo "PIN=$pin" >> "$GITHUB_ENV"
+      - name: Sync the harness lockfile with the product's
+        run: backend-harness/sync-lock.sh
+      - name: Run the live-backend tests
+        run: cargo test --locked --manifest-path backend-harness/Cargo.toml
+      - name: Run clippy on the harness
+        if: ${{ !cancelled() }} # Lint results matter even when the tests are red.
+        run: cargo clippy --locked --manifest-path backend-harness/Cargo.toml --all-targets -- --deny warnings
+      - name: Dump the stack's logs
+        if: failure()
+        run: docker compose -p neocities-deploy-live logs --no-color --timestamps
+      - name: Summarize the drift run
+        if: always() && env.DRIFT == 'true' && env.NEOCITIES_REF != ''
+        run: |
+          {
+            echo "Upstream master: \`$NEOCITIES_REF\`"
+            echo
+            echo "Changes since the pin: https://github.com/neocities/neocities/compare/$PIN...$NEOCITIES_REF"
+          } >> "$GITHUB_STEP_SUMMARY"
