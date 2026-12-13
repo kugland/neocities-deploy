@@ -47,6 +47,8 @@ jobs:
           pin="$(grep -oE 'NEOCITIES_REF:-[0-9a-f]{40}' backend-harness/compose.yml | head -1 | cut -d- -f2)"
           echo "NEOCITIES_REF=$ref" >> "$GITHUB_ENV"
           echo "PIN=$pin" >> "$GITHUB_ENV"
+      - name: Sync the harness lockfile with the product's
+        run: backend-harness/sync-lock.sh
       - name: Run the live-backend tests
         run: cargo test --locked --manifest-path backend-harness/Cargo.toml
       - name: Run clippy on the harness

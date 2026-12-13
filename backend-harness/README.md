@@ -16,6 +16,8 @@ Layout:
 - `seed.rb`: creates one site through upstream's own `Site` model.
 - `tests/live/`: a standalone test crate with one test binary. It has its own
   `Cargo.lock` and MSRV (1.89), separate from the product workspace.
+- `sync-lock.sh`: brings this crate's `Cargo.lock` in line with the product's
+  (see [Running](#running)).
 
 ## Prerequisites
 
@@ -51,8 +53,22 @@ live-test
 Without the devshell:
 
 ```sh
-cargo test --locked --manifest-path backend-harness/Cargo.toml
+backend-harness/sync-lock.sh &&
+  cargo test --locked --manifest-path backend-harness/Cargo.toml
 ```
+
+`sync-lock.sh` runs first, in `live-test` and in CI. It does two things:
+
+- It absorbs product changes that would otherwise trip `--locked`, such as a
+  version bump or a dependency added to or removed from the client.
+- It pins every crate the client uses at runtime to the version in the
+  product's `Cargo.lock`, so the contract tests exercise the client as it
+  ships. Crates only the harness uses keep their locked versions. A few can't
+  follow when the harness's own dependencies need newer ones; the script
+  lists those.
+
+So `live-test` may leave `backend-harness/Cargo.lock` modified. Commit it
+with the change that caused it, or leave it: CI runs the same sync.
 
 Pass a test-name filter to run a subset, e.g. `live-test contract::` or
 `live-test scenarios::deploy_mirrors_tree`. cargo-nextest is unsupported: the
