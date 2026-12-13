@@ -1,4 +1,4 @@
-FROM ruby:3.4-bookworm
+FROM ruby:4.0-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libimlib2-dev libmagic-dev libwebp-dev libpq-dev imagemagick file \
  && rm -rf /var/lib/apt/lists/*
