@@ -28,6 +28,15 @@ You need a running Docker daemon and the `docker compose` CLI on the host.
 
 Podman is untested and unsupported.
 
+The test fixture talks to the daemon through testcontainers, which ignores
+Docker contexts. It finds the standard socket paths (including Docker
+Desktop's and rootless Docker's) on its own. With colima, OrbStack or any
+other context-based setup, point `DOCKER_HOST` at the active context first:
+
+```sh
+export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+```
+
 Without Docker, the live tests **fail** with a message pointing here. They
 are never skipped.
 
