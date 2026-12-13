@@ -1,0 +1,33 @@
+database: 'postgres://postgres:citestpassword@db/ci_test'
+database_pool: 1
+session_secret: 'SSBqdXN0IHdhbnRlZCB0byBzZWUgd2hhdCB5b3UgbG9va2VkIGxpa2UgaW4gYSBkcmVzcywgRGFkZSBNdXJwaHk='
+email_unsubscribe_token: "somethingrandomderrrrp"
+paypal_api_username: derp
+paypal_api_password: ing
+paypal_api_signature: tonz
+logs_path: "/tmp/neocitiestestlogs"
+letsencrypt_key: ./tests/files/letsencrypt.key
+education_tag_whitelist:
+  - mrteacher
+stop_forum_spam_api_key: testkey
+screenshot_urls:
+  - http://screenshots:derp@screenshotssite.com
+cache_control_ips:
+  - 1.2.3.4
+  - 4.5.6.7
+hcaptcha_site_key: "10000000-ffff-ffff-ffff-000000000001"
+hcaptcha_secret_key: "0x0000000000000000000000000000000000000000"
+twilio_account_sid: ACEDERPDERP
+twilio_auth_token: derpderpderp
+twilio_service_sid: VADERPDERPDERP
+minfraud_account_id: 696969420
+minfraud_license_key: DERPDERPDERP
+support_email: derp@example.com
+moderation_blur_categories: [ cats, dogs ]
+search_url: https://example.com/customsearch/v1
+search_connect_timeout: 1
+search_read_timeout: 1
+search_write_timeout: 1
+redis_url: 'redis://redis:6379'
+redis_proxy: 'redis://redis:6379'
+sidekiq_url: 'redis://redis:6379'

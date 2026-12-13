@@ -60,7 +60,7 @@ jobs:
   ci-gate:
     name: "CI Gate"
     if: ${{ always() }}
-    needs: [dedupe, changes, sanity-checks, nix-build, test-and-build]
+    needs: [dedupe, changes, sanity-checks, nix-build, test-and-build, live-backend]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -137,6 +137,8 @@ jobs:
           components: rustfmt, clippy
       - name: Check formatation
         run: cargo fmt --all -- --check
+      - name: Check harness formatation
+        run: cargo fmt --manifest-path backend-harness/Cargo.toml --all -- --check
       - name: Check Cargo.lock is up to date
         run: cargo check --locked
       - name: Run clippy
@@ -151,6 +153,13 @@ jobs:
         with:
           toolchain: ${{ steps.find-msrv.outputs.MSRV }}
       - run: cargo build --locked --release
+
+  live-backend:
+    needs: [dedupe, changes]
+    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' && needs.changes.outputs.code == 'true' }}
+    uses: ./.github/workflows/live-backend.yml
+    permissions:
+      contents: read
 
   nix-build:
     needs: [dedupe, changes]
@@ -306,7 +315,7 @@ jobs:
           if-no-files-found: error
 
   draft-release:
-    needs: test-and-build
+    needs: [test-and-build, live-backend]
     if: startsWith( github.ref, 'refs/tags/v' )
     name: "Draft Release"
     runs-on: ubuntu-latest
@@ -326,7 +335,7 @@ jobs:
           files: "neocities-deploy-*"
 
   publish-lib:
-    needs: test-and-build
+    needs: [test-and-build, live-backend]
     if: startsWith(github.ref, 'refs/tags/v')
     name: "Publish library to crates.io"
     runs-on: ubuntu-latest

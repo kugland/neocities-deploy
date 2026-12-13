@@ -1,0 +1,41 @@
+# Backend harness for the live-backend tests. See README.md, including its
+# "Known blind spots". The upstream pin is the NEOCITIES_REF default below
+# (3 places, bumped together by Renovate).
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ci_test
+      POSTGRES_PASSWORD: citestpassword
+      # Changes with the pin, so a pin change recreates db and redis empty.
+      HARNESS_UPSTREAM_REF: ${NEOCITIES_REF:-90478bca9a04e94a718f425b167b3329f4546783}
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck: { test: pg_isready -U postgres, interval: 2s, retries: 30 }
+  redis:
+    image: redis:7
+    environment:
+      HARNESS_UPSTREAM_REF: ${NEOCITIES_REF:-90478bca9a04e94a718f425b167b3329f4546783}
+    # Without it, the image's /data volume would survive the recreation.
+    tmpfs: [/data]
+    healthcheck: { test: redis-cli ping, interval: 2s, retries: 30 }
+  app:
+    build:
+      dockerfile: Dockerfile
+      additional_contexts:
+        upstream: "https://github.com/neocities/neocities.git#${NEOCITIES_REF:-90478bca9a04e94a718f425b167b3329f4546783}"
+    environment:
+      CI: "true" # loads config.yml.ci; skips ClamAV (blind spot)
+      RACK_ENV: production # unhandled errors come back as JSON server_error, as in production
+    # No Sidekiq worker service: background jobs are queued, never run (blind spot).
+    command: bundle exec puma -b tcp://0.0.0.0:9292 config.ru
+    ports: ["127.0.0.1::9292"]
+    healthcheck:
+      # A JSON site_not_found proves routing, API code and a DB query work.
+      test: ["CMD-SHELL", "curl -s 'http://localhost:9292/api/info?sitename=harness-healthcheck' | grep -q site_not_found"]
+      interval: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
