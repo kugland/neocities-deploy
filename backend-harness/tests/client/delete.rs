@@ -16,9 +16,40 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-//! Live-backend tests: the CLI and client against a containerized Neocities.
-//! See backend-harness/README.md.
+use neocities_client::ErrorKind;
 
-mod contract;
-mod fixture;
-mod scenarios;
+use crate::api_kind;
+use crate::stack::*;
+
+#[test]
+fn missing_file_is_missing_files() {
+    let site = seed_site(SeedOptions::default());
+    let r = site.client().delete(&["no-such-file.html"]);
+    assert_eq!(api_kind(r), ErrorKind::MissingFiles);
+}
+
+#[test]
+fn index_html_cannot_be_deleted() {
+    let site = seed_site(SeedOptions::default());
+    let client = site.client();
+    assert_eq!(
+        api_kind(client.delete(&["index.html"])),
+        ErrorKind::CannotDeleteIndex
+    );
+    assert!(remote_paths(&client).contains("index.html"));
+}
+
+#[test]
+fn directory_is_deleted_recursively() {
+    let site = seed_site(SeedOptions::default());
+    let client = site.client();
+    client
+        .upload(&[("dir/a.html", b"<p>a</p>"), ("dir/b/c.html", b"<p>c</p>")])
+        .unwrap();
+    client.delete(&["dir"]).unwrap();
+    let left = remote_paths(&client);
+    assert!(
+        !left.iter().any(|p| p == "dir" || p.starts_with("dir/")),
+        "{left:?}"
+    );
+}

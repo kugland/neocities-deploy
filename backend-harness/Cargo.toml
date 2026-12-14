@@ -12,8 +12,12 @@ autotests = false
 [workspace]
 
 [[test]]
-name = "live"
-path = "tests/live/main.rs"
+name = "client"
+path = "tests/client/main.rs"
+
+[[test]]
+name = "deploy"
+path = "tests/deploy/main.rs"
 
 [dev-dependencies]
 neocities-client = { path = "../client" }

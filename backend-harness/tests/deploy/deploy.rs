@@ -16,77 +16,15 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-//! CLI scenarios: the built `neocities-deploy` binary against the live
-//! backend.
-
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
-use std::process::Output;
 use std::thread::sleep;
 use std::time::Duration;
 
 use tempfile::TempDir;
 
-use crate::fixture::*;
-
-/// Writes `files` under `root`, creating parent directories.
-fn write_tree(root: &Path, files: &[(&str, &[u8])]) {
-    for (path, content) in files {
-        let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, content).unwrap();
-    }
-}
-
-/// Every file and directory under `root`, relative and `/`-separated: the
-/// same shape as `remote_paths`.
-fn local_paths(root: &Path) -> BTreeSet<String> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
-        for entry in fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            let rel = path.strip_prefix(root).unwrap();
-            out.insert(rel.to_string_lossy().replace('\\', "/"));
-            if path.is_dir() {
-                walk(root, &path, out);
-            }
-        }
-    }
-    let mut out = BTreeSet::new();
-    walk(root, root, &mut out);
-    out
-}
-
-/// Runs `deploy` for `site` with `root` as the local tree.
-fn deploy(site: &SeedSite, root: &Path) -> Output {
-    let dir = TempDir::new().unwrap();
-    let config = write_config(dir.path(), &site.username, &site.api_key, root);
-    cli(&config)
-        .arg("deploy")
-        .output()
-        .expect("running the CLI")
-}
-
-fn assert_success(out: &Output) {
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-/// `path → field` for every remote file.
-fn remote_files(
-    site: &SeedSite,
-    field: fn(&neocities_client::response::ListEntry) -> String,
-) -> BTreeMap<String, String> {
-    let entries = site.client().list().expect("listing the site");
-    entries
-        .iter()
-        .filter(|e| !e.is_directory)
-        .map(|e| (e.path.trim_start_matches('/').to_owned(), field(e)))
-        .collect()
-}
+use crate::stack::*;
+use crate::{assert_success, deploy, local_paths, remote_files, write_tree};
 
 #[test]
 fn deploy_mirrors_tree() {
@@ -206,25 +144,4 @@ fn supporter_site_hosts_that_type() {
     let remote = remote_paths(&site.client());
     assert!(remote.contains("tool.exe"), "{remote:?}");
     assert_eq!(remote, local_paths(root.path()));
-}
-
-#[test]
-fn key_swaps_password_for_api_key() {
-    let site = seed_site(SeedOptions::default());
-    let dir = TempDir::new().unwrap();
-    let credentials = format!("{}:{}", site.username, site.password);
-    let config = write_config(dir.path(), &site.username, &credentials, dir.path());
-
-    assert_success(&cli(&config).arg("key").output().unwrap());
-    let saved = fs::read_to_string(&config).unwrap();
-    assert!(
-        saved.contains(&format!("auth = \"{}\"", site.api_key)),
-        "{saved}"
-    );
-    assert!(!saved.contains(&site.password), "{saved}");
-
-    let list = cli(&config).arg("list").output().unwrap();
-    assert_success(&list);
-    let stdout = String::from_utf8_lossy(&list.stdout);
-    assert!(stdout.contains("index.html"), "{stdout}");
 }
