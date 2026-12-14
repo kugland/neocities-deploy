@@ -378,6 +378,7 @@ mod tests {
     use crate::ErrorKind;
     use indoc::indoc;
     use mockito::{Matcher, Server};
+    use serde_json::json;
 
     #[test]
     fn delete_ok() {
@@ -393,7 +394,9 @@ mod tests {
             ))
             .with_status(200)
             .with_header("Content-Type", "application/json")
-            .with_body(r#"{ "result": "success", "message": "file(s) have been deleted" }"#)
+            .with_body(
+                json!({ "result": "success", "message": "file(s) have been deleted" }).to_string(),
+            )
             .create();
         let client = Client::builder()
             .base_url(server.url())
@@ -419,11 +422,12 @@ mod tests {
             .with_status(200)
             .with_header("Content-Type", "application/json")
             .with_body(
-                r#"{
+                json!({
                     "result": "error",
                     "error_type": "missing_files",
                     "message": "img1.jpg was not found on your site, canceled deleting"
-                }"#,
+                })
+                .to_string(),
             )
             .create();
         let client = Client::builder()
@@ -453,7 +457,7 @@ mod tests {
             .with_status(200)
             .with_header("Content-Type", "application/json")
             .with_body(
-                r#"{
+                json!({
                     "result": "success",
                     "info": {
                         "sitename": "youpi",
@@ -465,7 +469,8 @@ mod tests {
                         "supporter": true,
                         "tags": ["anime", "music", "videogames", "personal", "art"]
                     }
-                }"#,
+                })
+                .to_string(),
             )
             .create();
         let client = Client::builder()
@@ -501,7 +506,10 @@ mod tests {
             .match_header("Authorization", "Basic dXNlcm5hbWU6cGFzc3dvcmQ=")
             .with_status(200)
             .with_header("Content-Type", "application/json")
-            .with_body(r#"{ "result": "success", "api_key": "c6275ca833ac06c83926ccb00dff4c82" }"#)
+            .with_body(
+                json!({ "result": "success", "api_key": "c6275ca833ac06c83926ccb00dff4c82" })
+                    .to_string(),
+            )
             .create();
         let client = Client::builder()
             .base_url(server.url())
@@ -523,11 +531,14 @@ mod tests {
             .match_header("Authorization", "Basic dXNlcm5hbWU6cGFzc3dvcmQ=")
             .with_status(200)
             .with_header("Content-Type", "application/json")
-            .with_body(r#"{
-                "result": "error",
-                "error_type": "invalid_auth",
-                "message": "invalid credentials - please check your username and password (or your api key)"
-            }"#)
+            .with_body(
+                json!({
+                    "result": "error",
+                    "error_type": "invalid_auth",
+                    "message": "invalid credentials - please check your username and password (or your api key)"
+                })
+                .to_string(),
+            )
             .create();
         let client = Client::builder()
             .base_url(server.url())
@@ -556,7 +567,7 @@ mod tests {
             .with_status(200)
             .with_header("Content-Type", "application/json")
             .with_body(
-                r#"{
+                json!({
                     "result": "success",
                     "files": [{
                         "path": "index.html",
@@ -585,7 +596,8 @@ mod tests {
                         "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
                         "sha1_hash": "41fe08fc0dd44e79f799d03ece903e62be25dc7d"
                     }]
-                }"#,
+                })
+                .to_string(),
             )
             .create();
         let client = Client::builder()
@@ -786,10 +798,11 @@ mod tests {
             .with_status(200)
             .with_header("Content-Type", "application/json")
             .with_body(
-                r#"{
+                json!({
                     "result": "success",
                     "message": "your file(s) have been successfully uploaded"
-                }"#,
+                })
+                .to_string(),
             )
             .create();
         let content = b"Hello, world!\n";
@@ -812,11 +825,12 @@ mod tests {
             .with_status(200)
             .with_header("Content-Type", "application/json")
             .with_body(
-                r#"{
+                json!({
                     "result": "error",
                     "error_type": "invalid_file_type",
                     "message": "evil.exe is not a supported file type"
-                }"#,
+                })
+                .to_string(),
             )
             .create();
         let client = Client::builder()
@@ -843,11 +857,12 @@ mod tests {
             .with_status(200)
             .with_header("Content-Type", "application/json")
             .with_body(
-                r#"{
+                json!({
                     "result": "error",
                     "error_type": "cannot_delete_index",
                     "message": "you cannot delete index.html"
-                }"#,
+                })
+                .to_string(),
             )
             .create();
         let client = Client::builder()
@@ -874,11 +889,12 @@ mod tests {
             .with_status(200)
             .with_header("Content-Type", "application/json")
             .with_body(
-                r#"{
+                json!({
                     "result": "error",
                     "error_type": "cannot_delete_site_directory",
                     "message": "you cannot delete the root site directory"
-                }"#,
+                })
+                .to_string(),
             )
             .create();
         let client = Client::builder()
@@ -927,11 +943,12 @@ mod tests {
             .with_status(200)
             .with_header("Content-Type", "application/json")
             .with_body(
-                r#"{
+                json!({
                     "result": "error",
                     "error_type": "completely_made_up",
                     "message": "we have never seen this before"
-                }"#,
+                })
+                .to_string(),
             )
             .create();
         let client = Client::builder()

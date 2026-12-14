@@ -16,9 +16,9 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-use indoc::indoc;
 use mockito::Server;
 use predicates::str::{contains, starts_with};
+use serde_json::json;
 
 mod common;
 
@@ -33,36 +33,39 @@ fn test_list() {
         .match_header("Authorization", "Basic dXNlcm5hbWU6cGFzc3dvcmQ=")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(indoc! {r#"{
-            "result": "success",
-            "files": [{
-                "path": "index.html",
-                "is_directory": false,
-                "size": 1023,
-                "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                "sha1_hash": "c8aac06f343c962a24a7eb111aad739ff48b7fb1"
-            }, {
-                "path": "not_found.html",
-                "is_directory": false,
-                "size": 271,
-                "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                "sha1_hash": "cfdf0bda2557c322be78302da23c32fec72ffc0b"
-            }, {
-                "path": "images",
-                "is_directory": true,
-                "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000"
-            }, {
-                "path": "images/cat.png",
-                "is_directory": false,
-                "size": 16793,
-                "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                "sha1_hash": "41fe08fc0dd44e79f799d03ece903e62be25dc7d"
-            }]
-        }"#})
+        .with_body(
+            json!({
+                "result": "success",
+                "files": [{
+                    "path": "index.html",
+                    "is_directory": false,
+                    "size": 1023,
+                    "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                    "sha1_hash": "c8aac06f343c962a24a7eb111aad739ff48b7fb1"
+                }, {
+                    "path": "not_found.html",
+                    "is_directory": false,
+                    "size": 271,
+                    "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                    "sha1_hash": "cfdf0bda2557c322be78302da23c32fec72ffc0b"
+                }, {
+                    "path": "images",
+                    "is_directory": true,
+                    "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000"
+                }, {
+                    "path": "images/cat.png",
+                    "is_directory": false,
+                    "size": 16793,
+                    "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                    "sha1_hash": "41fe08fc0dd44e79f799d03ece903e62be25dc7d"
+                }]
+            })
+            .to_string(),
+        )
         .create();
 
     let mut cmd = common::command();
@@ -92,11 +95,14 @@ fn test_list_api_error_propagates() {
         .mock("GET", "/list")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(indoc! {r#"{
-            "result": "error",
-            "error_type": "invalid_auth",
-            "message": "bad credentials"
-        }"#})
+        .with_body(
+            json!({
+                "result": "error",
+                "error_type": "invalid_auth",
+                "message": "bad credentials"
+            })
+            .to_string(),
+        )
         .create();
 
     let mut cmd = common::command();
@@ -119,11 +125,14 @@ fn test_list_ignore_errors_succeeds() {
         .mock("GET", "/list")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(indoc! {r#"{
-            "result": "error",
-            "error_type": "invalid_auth",
-            "message": "bad credentials"
-        }"#})
+        .with_body(
+            json!({
+                "result": "error",
+                "error_type": "invalid_auth",
+                "message": "bad credentials"
+            })
+            .to_string(),
+        )
         .create();
 
     let mut cmd = common::command();
@@ -147,17 +156,20 @@ fn test_list_multi_site() {
         .mock("GET", "/list")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(indoc! {r#"{
-            "result": "success",
-            "files": [{
-                "path": "x.html",
-                "is_directory": false,
-                "size": 10,
-                "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                "sha1_hash": "0000000000000000000000000000000000000000"
-            }]
-        }"#})
+        .with_body(
+            json!({
+                "result": "success",
+                "files": [{
+                    "path": "x.html",
+                    "is_directory": false,
+                    "size": 10,
+                    "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                    "sha1_hash": "0000000000000000000000000000000000000000"
+                }]
+            })
+            .to_string(),
+        )
         .expect(2)
         .create();
 
