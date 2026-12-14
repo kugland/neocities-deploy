@@ -16,10 +16,10 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
+use harness::*;
 use neocities_client::ErrorKind;
 
 use crate::api_kind;
-use harness::*;
 
 #[test]
 fn stale_site_password_is_invalid_auth() {

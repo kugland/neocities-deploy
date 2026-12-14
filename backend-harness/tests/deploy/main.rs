@@ -28,10 +28,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Output;
 
+use harness::SeedSite;
 use neocities_client::response::ListEntry;
 use tempfile::TempDir;
-
-use harness::SeedSite;
 
 /// Writes `files` under `root`, creating parent directories.
 fn write_tree(root: &Path, files: &[(&str, &[u8])]) {

@@ -22,11 +22,11 @@ use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
 
+use harness::*;
 use sha1::{Digest, Sha1};
 use tempfile::TempDir;
 
 use crate::{assert_success, deploy, local_paths, remote_files, write_tree};
-use harness::*;
 
 #[test]
 fn deploy_mirrors_tree() {
