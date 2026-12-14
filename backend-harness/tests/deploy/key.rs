@@ -22,7 +22,7 @@ use tempfile::TempDir;
 
 use crate::assert_success;
 use crate::cli::{cli, write_config};
-use crate::stack::*;
+use harness::*;
 
 #[test]
 fn key_swaps_password_for_api_key() {

@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 
-use crate::stack::*;
 use crate::{assert_success, deploy, local_paths, remote_files, write_tree};
+use harness::*;
 
 #[test]
 fn deploy_mirrors_tree() {

@@ -19,7 +19,7 @@
 use neocities_client::{Auth, ErrorKind};
 
 use crate::api_kind;
-use crate::stack::*;
+use harness::*;
 
 #[test]
 fn bad_api_key_is_invalid_auth() {

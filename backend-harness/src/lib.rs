@@ -16,19 +16,18 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-//! The backend stack, shared by both test binaries: boots the compose stack
-//! once per binary and seeds sites.
-
-// Each binary uses a different subset of this module.
-#![allow(dead_code)]
+//! The backend stack, as a library both test binaries link: boots the
+//! compose stack once per test binary and seeds sites. Helpers that need the
+//! stack boot it on first use and panic if setup failed.
 
 use std::collections::BTreeSet;
 use std::mem::ManuallyDrop;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use std::{env, io, thread};
+use std::{io, thread};
 
 use neocities_client::{Auth, Client};
 use serde::Deserialize;
@@ -58,10 +57,10 @@ pub const NOT_HOSTABLE_ON_FREE: (&str, &[u8]) =
     ("tool.exe", b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0");
 
 pub fn default_files() -> BTreeSet<String> {
-    DEFAULT_FILES.iter().map(|f| f.to_string()).collect()
+    DEFAULT_FILES.map(String::from).into()
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct SeedOptions {
     /// Seed with `plan_type = 'supporter'`.
     pub supporter: bool,
@@ -80,11 +79,13 @@ pub struct SeedSite {
 
 impl SeedSite {
     /// A client authenticated with the site's API key.
+    #[must_use]
     pub fn client(&self) -> Client {
         client_with(Auth::ApiKey(self.api_key.clone()))
     }
 
     /// A client authenticated with the site's username and password.
+    #[must_use]
     pub fn password_client(&self) -> Client {
         client_with(Auth::Credentials(
             self.username.clone(),
@@ -94,18 +95,26 @@ impl SeedSite {
 }
 
 struct Stack {
-    // Kept alive with the stack: the compose handle belongs to this runtime.
-    _runtime: tokio::runtime::Runtime,
-    _compose: ManuallyDrop<DockerCompose>,
     port: u16,
 }
 
 static STACK: OnceLock<Result<Stack, String>> = OnceLock::new();
 
 /// The stack, booted once per test binary. Every test panics with the same
-/// message when setup failed; setup is never retried.
+/// message when setup failed; setup is never retried, even after a panic.
 fn stack() -> &'static Stack {
-    match STACK.get_or_init(init_stack) {
+    let init = || {
+        // A panic would leave the cell empty and the next test would retry.
+        panic::catch_unwind(AssertUnwindSafe(init_stack)).unwrap_or_else(|payload| {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a non-string payload".to_owned());
+            Err(format!("setting up the stack panicked: {msg}"))
+        })
+    };
+    match STACK.get_or_init(init) {
         Ok(s) => s,
         Err(e) => panic!("{e}"),
     }
@@ -127,47 +136,59 @@ fn compose_cli() -> Command {
 /// The testcontainers handle for the stack, never dropped: its `Drop` would
 /// run `docker compose down -v`. The stack stays up on success (warm reruns)
 /// and on failure (so its logs can be read); `live-down` removes it.
+///
+/// `docker compose` inherits this process's environment, `NEOCITIES_REF`
+/// included.
 fn compose_handle() -> ManuallyDrop<DockerCompose> {
-    let compose = DockerCompose::with_local_client(&[compose_file()])
-        .with_project_name(PROJECT)
-        .with_build(true);
-    ManuallyDrop::new(match env::var("NEOCITIES_REF") {
-        Ok(rev) => compose.with_env("NEOCITIES_REF", rev),
-        Err(_) => compose,
-    })
+    ManuallyDrop::new(
+        DockerCompose::with_local_client(&[compose_file()])
+            .with_project_name(PROJECT)
+            .with_build(true),
+    )
 }
 
 fn init_stack() -> Result<Stack, String> {
     preflight("docker", PREFLIGHT_TIMEOUT)?;
 
-    let runtime = tokio::runtime::Runtime::new().map_err(|e| format!("tokio runtime: {e}"))?;
-    let (compose, port) = runtime.block_on(async {
+    // Only `up` and the port lookup need the runtime and the handle; nothing
+    // in testcontainers uses either afterwards. The runtime is dropped on
+    // return, the handle leaked (see `compose_handle`).
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("tokio runtime: {e}"))?;
+    let port = runtime.block_on(async {
         let mut compose = compose_handle();
         compose
             .up()
             .await
             .map_err(|e| format!("starting the compose stack: {e}"))?;
-        let port = compose
+        compose
             .service("app")
             .ok_or("the compose stack has no `app` service")?
             .get_host_port_ipv4(9292)
             .await
-            .map_err(|e| format!("reading the app's port: {e}"))?;
-        Ok::<_, String>((compose, port))
+            .map_err(|e| format!("reading the app's port: {e}"))
     })?;
 
-    reset_rate_limits()?;
+    clear_rate_limits()?;
 
-    Ok(Stack {
-        _runtime: runtime,
-        _compose: compose,
-        port,
-    })
+    Ok(Stack { port })
 }
 
 /// Clears upstream's failed-password counters. Password auth is rate-limited
 /// per IP and per account in Redis, and a warm stack keeps the counts.
+///
+/// # Errors
+///
+/// If `redis-cli` can't be run or fails.
 pub fn reset_rate_limits() -> Result<(), String> {
+    stack();
+    clear_rate_limits()
+}
+
+/// [`reset_rate_limits`] without booting the stack, for `init_stack`.
+fn clear_rate_limits() -> Result<(), String> {
     let out = compose_cli()
         .args(["exec", "-T", "redis", "redis-cli", "EVAL"])
         .arg("for _,k in ipairs(redis.call('keys',ARGV[1])) do redis.call('del',k) end")
@@ -185,7 +206,13 @@ pub fn reset_rate_limits() -> Result<(), String> {
 }
 
 /// Redis keys matching `pattern`, whatever namespace upstream puts them in.
+///
+/// # Panics
+///
+/// If `redis-cli` can't be run or fails.
+#[must_use]
 pub fn redis_keys(pattern: &str) -> Vec<String> {
+    stack();
     let out = compose_cli()
         .args(["exec", "-T", "redis", "redis-cli", "--raw", "KEYS", pattern])
         .output()
@@ -204,8 +231,12 @@ pub fn redis_keys(pattern: &str) -> Vec<String> {
         .collect()
 }
 
-/// Seeds a fresh site with a unique name. Panics with the seed's stderr on
-/// failure.
+/// Seeds a fresh site with a unique name.
+///
+/// # Panics
+///
+/// With the seed's output, if it fails or prints no site.
+#[must_use]
 pub fn seed_site(options: SeedOptions) -> SeedSite {
     stack();
     let mut cmd = compose_cli();
@@ -226,20 +257,26 @@ pub fn seed_site(options: SeedOptions) -> SeedSite {
     }
     let out = cmd.output().expect("running the seed script");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() {
-        panic!(
-            "seeding failed:\n{}\n{stdout}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+    assert!(
+        out.status.success(),
+        "seeding failed:\n{}\n{stdout}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     parse_seed_output(&stdout).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The harness API base URL, e.g. `http://127.0.0.1:56000/api`.
+#[must_use]
 pub fn api_url() -> String {
     format!("http://127.0.0.1:{}/api", stack().port)
 }
 
+/// A client for the harness API with `auth`.
+///
+/// # Panics
+///
+/// If the client can't be built.
+#[must_use]
 pub fn client_with(auth: Auth) -> Client {
     Client::builder()
         .base_url(api_url())
@@ -249,6 +286,11 @@ pub fn client_with(auth: Auth) -> Client {
 }
 
 /// Every path the server lists, files and directories, without a leading `/`.
+///
+/// # Panics
+///
+/// If listing fails.
+#[must_use]
 pub fn remote_paths(client: &Client) -> BTreeSet<String> {
     let entries = client.list().expect("listing the site");
     entries
@@ -308,12 +350,13 @@ fn output_within(cmd: &mut Command, timeout: Duration) -> io::Result<Option<Outp
 
 /// Parses the seed's last non-empty stdout line; gem noise may precede it.
 fn parse_seed_output(stdout: &str) -> Result<SeedSite, String> {
-    stdout
+    let line = stdout
         .lines()
         .rev()
         .find(|l| !l.trim().is_empty())
-        .and_then(|l| serde_json::from_str(l).ok())
-        .ok_or_else(|| format!("seed printed no site JSON; stdout was:\n{stdout}"))
+        .ok_or_else(|| format!("seed printed nothing; stdout was:\n{stdout}"))?;
+    serde_json::from_str(line)
+        .map_err(|e| format!("seed printed no site JSON ({e}); stdout was:\n{stdout}"))
 }
 
 #[cfg(test)]
@@ -376,8 +419,25 @@ mod tests {
 
     #[test]
     fn parse_seed_output_rejects_garbage() {
-        assert!(parse_seed_output("NameError: uninitialized constant Site\n").is_err());
-        assert!(parse_seed_output("").is_err());
+        let err = parse_seed_output("NameError: uninitialized constant Site\n").unwrap_err();
+        assert!(err.contains("expected value"), "{err}");
+        assert!(err.contains("NameError"), "{err}");
+        for empty in ["", "\n  \n"] {
+            let err = parse_seed_output(empty).unwrap_err();
+            assert!(err.contains("seed printed nothing"), "{err}");
+        }
+    }
+
+    #[test]
+    fn parse_seed_output_reports_the_serde_error() {
+        let site = serde_json::json!({
+            "username": "lt-0a1b2c3d",
+            "password": "pw-lt-0a1b2c3d",
+            "api_key": null,
+        });
+        let err = parse_seed_output(&format!("warning: some gem noise\n{site}\n")).unwrap_err();
+        assert!(err.contains("invalid type: null"), "{err}");
+        assert!(err.contains("lt-0a1b2c3d"), "{err}");
     }
 
     /// testcontainers' `Drop` runs `docker compose down -v` (and panics

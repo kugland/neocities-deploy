@@ -19,7 +19,7 @@
 use neocities_client::ErrorKind;
 
 use crate::api_kind;
-use crate::stack::*;
+use harness::*;
 
 #[test]
 fn missing_file_is_missing_files() {

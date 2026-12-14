@@ -19,9 +19,6 @@
 //! Deploy tests: the built `neocities-deploy` binary against the live
 //! backend. See backend-harness/README.md.
 
-#[path = "../common/stack.rs"]
-mod stack;
-
 mod cli;
 mod deploy;
 mod key;
@@ -33,7 +30,7 @@ use std::process::Output;
 
 use tempfile::TempDir;
 
-use crate::stack::SeedSite;
+use harness::SeedSite;
 
 /// Writes `files` under `root`, creating parent directories.
 fn write_tree(root: &Path, files: &[(&str, &[u8])]) {

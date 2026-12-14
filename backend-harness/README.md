@@ -12,13 +12,15 @@ Layout:
 
 - `compose.yml`, `Dockerfile` and `config.yml.ci`: Docker configuration.
 - `seed.rb`: creates a site using upstream's own `Site` model.
-- `tests/`: a standalone test crate with its own `Cargo.lock` and MSRV
-  (1.89), separate from the product workspace. It has two test binaries:
+- `src/` and `tests/`: a standalone test crate with its own `Cargo.lock` and
+  MSRV (1.89), separate from the product workspace. It has two test
+  binaries:
   - `tests/client/`: `neocities-client` against the API, one file per
     endpoint.
   - `tests/deploy/`: the built `neocities-deploy` CLI end to end.
 
-  Both include `tests/common/stack.rs`, which boots the stack and seeds sites.
+  Both link the crate's library, `harness` (`src/lib.rs`), which boots the
+  stack and seeds sites.
 - `sync-lock.sh`: synchronises the harness's `Cargo.lock` with the workspace
   lockfile (see [Running](#running)).
 
@@ -172,5 +174,5 @@ mock tests for everything else.
 - Per-endpoint client checks go in `tests/client/<endpoint>.rs`.
 - End-to-end CLI runs go in `tests/deploy/`.
 
-Seed a fresh site with `stack::seed_site` in every test, and don't share
+Seed a fresh site with `harness::seed_site` in every test, and don't share
 sites between tests.

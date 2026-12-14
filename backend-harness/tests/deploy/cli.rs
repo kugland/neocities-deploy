@@ -23,7 +23,7 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::{env, fs};
 
-use crate::stack::api_url;
+use harness::api_url;
 
 static CLI: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 

@@ -18,7 +18,7 @@
 
 use sha1::{Digest, Sha1};
 
-use crate::stack::*;
+use harness::*;
 
 #[test]
 fn fresh_site_lists_default_files() {

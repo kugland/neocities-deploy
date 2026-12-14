@@ -19,7 +19,7 @@
 use neocities_client::ErrorKind;
 
 use crate::api_kind;
-use crate::stack::*;
+use harness::*;
 
 #[test]
 fn mixed_batch_is_rejected_whole() {
