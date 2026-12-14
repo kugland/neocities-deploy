@@ -19,6 +19,7 @@ log = "0.4.32"
 mockito = "1.7.2"
 parse-display = { version = "0.11.0", default-features = false }
 serde = { version = "1.0.200", features = ["derive"] }
+serde_json = "1.0.149"
 
 [profile.dev]
 split-debuginfo = "unpacked"
