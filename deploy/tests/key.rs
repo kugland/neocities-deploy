@@ -16,9 +16,9 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-use indoc::indoc;
 use mockito::Server;
 use predicates::str::{contains, starts_with};
+use serde_json::json;
 use std::collections::HashMap;
 
 mod common;
@@ -34,7 +34,10 @@ fn test_key() {
         .match_header("Authorization", "Basic dXNlcm5hbWU6cGFzc3dvcmQ=")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(r#"{ "result": "success", "api_key": "c6275ca833ac06c83926ccb00dff4c82" }"#)
+        .with_body(
+            json!({ "result": "success", "api_key": "c6275ca833ac06c83926ccb00dff4c82" })
+                .to_string(),
+        )
         .create();
 
     let mut cmd = common::command();
@@ -75,11 +78,14 @@ fn test_key_error() {
         .match_header("Authorization", "Basic dXNlcm5hbWU6cGFzc3dvcmQ=")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(indoc! {r#"{
-            "result": "error",
-            "error_type": "invalid_auth",
-            "message": "invalid credentials - please check your username and password (or your api key)"
-        }"#})
+        .with_body(
+            json!({
+                "result": "error",
+                "error_type": "invalid_auth",
+                "message": "invalid credentials - please check your username and password (or your api key)"
+            })
+            .to_string(),
+        )
         .create();
 
     let mut cmd = common::command();
@@ -116,11 +122,14 @@ fn test_key_ignore_errors() {
         .mock("GET", "/key")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(indoc! {r#"{
-            "result": "error",
-            "error_type": "invalid_auth",
-            "message": "bad credentials"
-        }"#})
+        .with_body(
+            json!({
+                "result": "error",
+                "error_type": "invalid_auth",
+                "message": "bad credentials"
+            })
+            .to_string(),
+        )
         .create();
 
     let mut cmd = common::command();
