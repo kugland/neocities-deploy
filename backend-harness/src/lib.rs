@@ -16,31 +16,23 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-//! The backend stack, as a library both test binaries link: boots the
+//! The backend stack, as a library both test binaries link: starts the
 //! compose stack once per test binary and seeds sites. Helpers that need the
-//! stack boot it on first use and panic if setup failed.
+//! stack start it on first use and panic if setup failed.
 
 use std::collections::BTreeSet;
-use std::mem::ManuallyDrop;
-use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::fmt::Display;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
-use std::{io, thread};
 
 use neocities_client::{Auth, Client};
 use serde::Deserialize;
-use testcontainers::compose::DockerCompose;
 
 /// The compose project; fixed so a warm stack is reused across runs. Every
 /// checkout shares it, so runs from worktrees whose harness differs (another
 /// pin, or edited harness files) must not overlap: see the README.
 const PROJECT: &str = "neocities-deploy-live";
-
-/// How long each preflight command may take; a hung daemon fails instead of
-/// hanging every test.
-const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The files upstream creates on every new site.
 pub const DEFAULT_FILES: [&str; 5] = [
@@ -94,86 +86,77 @@ impl SeedSite {
     }
 }
 
-struct Stack {
-    port: u16,
-}
+static PORT: OnceLock<Result<u16, String>> = OnceLock::new();
 
-static STACK: OnceLock<Result<Stack, String>> = OnceLock::new();
-
-/// The stack, booted once per test binary. Every test panics with the same
-/// message when setup failed; setup is never retried, even after a panic.
-fn stack() -> &'static Stack {
-    let init = || {
-        // A panic would leave the cell empty and the next test would retry.
-        panic::catch_unwind(AssertUnwindSafe(init_stack)).unwrap_or_else(|payload| {
-            let msg = payload
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_owned())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "a non-string payload".to_owned());
-            Err(format!("setting up the stack panicked: {msg}"))
-        })
-    };
-    match STACK.get_or_init(init) {
-        Ok(s) => s,
+/// The app's host port, starting the stack on first use. Every test panics
+/// with the same message when setup failed; setup is never retried.
+fn port() -> u16 {
+    match PORT.get_or_init(boot) {
+        Ok(port) => *port,
         Err(e) => panic!("{e}"),
     }
 }
 
-fn compose_file() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("compose.yml")
+/// Starts the stack, or reuses a warm one: `up` builds and recreates only
+/// what changed, and `--wait` returns once every healthcheck passes (or
+/// fails). The stack stays up afterwards, on success for warm reruns and on
+/// failure so its logs can be read; `live-down` removes it.
+fn boot() -> Result<u16, String> {
+    up("docker")?;
+    let port = parse_port(&compose(&["port", "app", "9292"])?)?;
+    clear_rate_limits()?;
+    Ok(port)
 }
 
-/// `docker compose` for this project, for commands testcontainers doesn't
-/// cover.
-fn compose_cli() -> Command {
-    let mut cmd = Command::new("docker");
-    cmd.args(["compose", "-p", PROJECT, "-f"])
-        .arg(compose_file());
-    cmd
+/// `<docker> compose up`. A missing CLI and a stopped daemon both surface
+/// here first, so any failure points to the README.
+fn up(docker: &str) -> Result<(), String> {
+    docker_compose(docker, &["up", "-d", "--build", "--wait"])
+        .map(drop)
+        .map_err(readme_hint)
 }
 
-/// The testcontainers handle for the stack, never dropped: its `Drop` would
-/// run `docker compose down -v`. The stack stays up on success (warm reruns)
-/// and on failure (so its logs can be read); `live-down` removes it.
-///
-/// `docker compose` inherits this process's environment, `NEOCITIES_REF`
-/// included.
-fn compose_handle() -> ManuallyDrop<DockerCompose> {
-    ManuallyDrop::new(
-        DockerCompose::with_local_client(&[compose_file()])
-            .with_project_name(PROJECT)
-            .with_build(true),
+/// `docker compose` for this project. It inherits this process's
+/// environment, `NEOCITIES_REF` included.
+fn compose(args: &[&str]) -> Result<String, String> {
+    docker_compose("docker", args)
+}
+
+/// Runs `<docker> compose -p PROJECT -f compose.yml <args>`: `Ok(stdout)`,
+/// or `Err(stderr)` when it fails.
+fn docker_compose(docker: &str, args: &[&str]) -> Result<String, String> {
+    let compose_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("compose.yml");
+    let out = Command::new(docker)
+        .args(["compose", "-p", PROJECT, "-f"])
+        .arg(compose_file)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("running `{docker}`: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`docker compose {}` failed ({}):\n{}",
+            args.join(" "),
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim_end()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn readme_hint(detail: impl Display) -> String {
+    format!(
+        "live-backend tests need Docker with the `docker compose` CLI and a running daemon \
+         (see backend-harness/README.md): {detail}"
     )
 }
 
-fn init_stack() -> Result<Stack, String> {
-    preflight("docker", PREFLIGHT_TIMEOUT)?;
-
-    // Only `up` and the port lookup need the runtime and the handle; nothing
-    // in testcontainers uses either afterwards. The runtime is dropped on
-    // return, the handle leaked (see `compose_handle`).
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("tokio runtime: {e}"))?;
-    let port = runtime.block_on(async {
-        let mut compose = compose_handle();
-        compose
-            .up()
-            .await
-            .map_err(|e| format!("starting the compose stack: {e}"))?;
-        compose
-            .service("app")
-            .ok_or("the compose stack has no `app` service")?
-            .get_host_port_ipv4(9292)
-            .await
-            .map_err(|e| format!("reading the app's port: {e}"))
-    })?;
-
-    clear_rate_limits()?;
-
-    Ok(Stack { port })
+/// The port in `docker compose port` output, e.g. `127.0.0.1:56001`.
+fn parse_port(out: &str) -> Result<u16, String> {
+    out.trim()
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok())
+        .ok_or_else(|| format!("`docker compose port` printed no port: {out:?}"))
 }
 
 /// Clears upstream's failed-password counters. Password auth is rate-limited
@@ -183,26 +166,25 @@ fn init_stack() -> Result<Stack, String> {
 ///
 /// If `redis-cli` can't be run or fails.
 pub fn reset_rate_limits() -> Result<(), String> {
-    stack();
+    port();
     clear_rate_limits()
 }
 
-/// [`reset_rate_limits`] without booting the stack, for `init_stack`.
+/// [`reset_rate_limits`] without starting the stack, for `boot`.
 fn clear_rate_limits() -> Result<(), String> {
-    let out = compose_cli()
-        .args(["exec", "-T", "redis", "redis-cli", "EVAL"])
-        .arg("for _,k in ipairs(redis.call('keys',ARGV[1])) do redis.call('del',k) end")
+    compose(&[
+        "exec",
+        "-T",
+        "redis",
+        "redis-cli",
+        "EVAL",
+        "for _,k in ipairs(redis.call('keys',ARGV[1])) do redis.call('del',k) end",
         // Upstream stores them through `Redis::Namespace.new :cache`.
-        .args(["0", "cache:non_signin_password_auth:*"])
-        .output()
-        .map_err(|e| format!("clearing rate limits: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "clearing rate limits: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
-    Ok(())
+        "0",
+        "cache:non_signin_password_auth:*",
+    ])
+    .map(drop)
+    .map_err(|e| format!("clearing rate limits: {e}"))
 }
 
 /// Redis keys matching `pattern`, whatever namespace upstream puts them in.
@@ -212,20 +194,11 @@ fn clear_rate_limits() -> Result<(), String> {
 /// If `redis-cli` can't be run or fails.
 #[must_use]
 pub fn redis_keys(pattern: &str) -> Vec<String> {
-    stack();
-    let out = compose_cli()
-        .args(["exec", "-T", "redis", "redis-cli", "--raw", "KEYS", pattern])
-        .output()
-        .expect("running redis-cli");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    port();
+    let out = compose(&["exec", "-T", "redis", "redis-cli", "--raw", "KEYS", pattern])
+        .unwrap_or_else(|e| panic!("{e}"));
     // `--raw` prints one blank line when nothing matches.
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    stdout
-        .lines()
+    out.lines()
         .filter(|k| !k.is_empty())
         .map(str::to_owned)
         .collect()
@@ -238,9 +211,8 @@ pub fn redis_keys(pattern: &str) -> Vec<String> {
 /// With the seed's output, if it fails or prints no site.
 #[must_use]
 pub fn seed_site(options: SeedOptions) -> SeedSite {
-    stack();
-    let mut cmd = compose_cli();
-    cmd.args([
+    port();
+    let mut args = vec![
         "exec",
         "-T",
         "app",
@@ -248,27 +220,21 @@ pub fn seed_site(options: SeedOptions) -> SeedSite {
         "exec",
         "ruby",
         "/harness/seed.rb",
-    ]);
+    ];
     if options.supporter {
-        cmd.arg("--supporter");
+        args.push("--supporter");
     }
     if options.stale {
-        cmd.arg("--stale");
+        args.push("--stale");
     }
-    let out = cmd.output().expect("running the seed script");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "seeding failed:\n{}\n{stdout}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let stdout = compose(&args).unwrap_or_else(|e| panic!("seeding failed: {e}"));
     parse_seed_output(&stdout).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The harness API base URL, e.g. `http://127.0.0.1:56000/api`.
 #[must_use]
 pub fn api_url() -> String {
-    format!("http://127.0.0.1:{}/api", stack().port)
+    format!("http://127.0.0.1:{}/api", port())
 }
 
 /// A client for the harness API with `auth`.
@@ -299,55 +265,6 @@ pub fn remote_paths(client: &Client) -> BTreeSet<String> {
         .collect()
 }
 
-/// Checks that the `docker compose` CLI exists and the daemon answers.
-fn preflight(docker: &str, timeout: Duration) -> Result<(), String> {
-    let fail = |detail: String| {
-        format!(
-            "live-backend tests need Docker with the `docker compose` CLI and a running daemon \
-             (see backend-harness/README.md): {detail}"
-        )
-    };
-    for args in [
-        &["compose", "version"][..],
-        &["info", "--format", "{{.ServerVersion}}"],
-    ] {
-        let command = format!("`{docker} {}`", args.join(" "));
-        let mut cmd = Command::new(docker);
-        cmd.args(args);
-        let out = output_within(&mut cmd, timeout)
-            .map_err(|e| fail(format!("{command}: {e}")))?
-            .ok_or_else(|| {
-                fail(format!(
-                    "{command} timed out after {timeout:?}; is the daemon stuck?"
-                ))
-            })?;
-        if !out.status.success() {
-            return Err(fail(String::from_utf8_lossy(&out.stderr).trim().to_owned()));
-        }
-    }
-    Ok(())
-}
-
-/// Runs `cmd` to completion, or kills it and returns `None` after `timeout`.
-/// Meant for commands with little output: a full pipe would block the child.
-fn output_within(cmd: &mut Command, timeout: Duration) -> io::Result<Option<Output>> {
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let deadline = Instant::now() + timeout;
-    while child.try_wait()?.is_none() {
-        if Instant::now() >= deadline {
-            child.kill()?;
-            child.wait()?;
-            return Ok(None);
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    child.wait_with_output().map(Some)
-}
-
 /// Parses the seed's last non-empty stdout line; gem noise may precede it.
 fn parse_seed_output(stdout: &str) -> Result<SeedSite, String> {
     let line = stdout
@@ -361,45 +278,21 @@ fn parse_seed_output(stdout: &str) -> Result<SeedSite, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
 
     #[test]
-    fn preflight_reports_missing_docker() {
-        let err = preflight("definitely-not-docker-7f3a", PREFLIGHT_TIMEOUT).unwrap_err();
+    fn missing_docker_points_to_readme() {
+        let err = up("definitely-not-docker-7f3a").unwrap_err();
         assert!(err.contains("docker compose"), "{err}");
         assert!(err.contains("backend-harness/README.md"), "{err}");
     }
 
-    #[cfg(unix)]
     #[test]
-    fn preflight_times_out_on_a_hung_daemon() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::TempDir::new().unwrap();
-        let docker = dir.path().join("docker");
-        fs::write(&docker, "#!/bin/sh\nexec sleep 3\n").unwrap();
-        fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let start = Instant::now();
-        let mut err = String::new();
-        // Another thread forking while `fs::write` held the script open makes
-        // exec fail with ETXTBSY until that child execs; it clears quickly.
-        for _ in 0..50 {
-            err = preflight(docker.to_str().unwrap(), Duration::from_millis(300)).unwrap_err();
-            if !err.contains("Text file busy") {
-                break;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "took {:?}",
-            start.elapsed()
-        );
-        assert!(err.contains("timed out"), "{err}");
-        assert!(err.contains("backend-harness/README.md"), "{err}");
+    fn parse_port_reads_compose_port_output() {
+        assert_eq!(parse_port("127.0.0.1:56001\n"), Ok(56001));
+        assert_eq!(parse_port("[::1]:56001"), Ok(56001));
+        assert!(parse_port("").is_err());
+        assert!(parse_port("127.0.0.1:http").is_err());
     }
 
     #[test]
@@ -438,13 +331,5 @@ mod tests {
         let err = parse_seed_output(&format!("warning: some gem noise\n{site}\n")).unwrap_err();
         assert!(err.contains("invalid type: null"), "{err}");
         assert!(err.contains("lt-0a1b2c3d"), "{err}");
-    }
-
-    /// testcontainers' `Drop` runs `docker compose down -v` (and panics
-    /// outside a runtime). An init error after `up` must keep the stack and
-    /// its logs, and must reach the tests as an `Err`, not a panic.
-    #[test]
-    fn compose_handle_is_never_torn_down() {
-        let _handle = compose_handle(); // dropped at the end of this scope
     }
 }
