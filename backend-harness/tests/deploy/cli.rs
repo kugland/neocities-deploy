@@ -18,12 +18,14 @@
 
 //! The CLI under test: built once per binary from the product workspace.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::{env, fs};
 
 use harness::api_url;
+use serde::Serialize;
 
 static CLI: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 
@@ -44,43 +46,32 @@ pub fn cli(config: &Path) -> Command {
     cmd
 }
 
-/// Writes `<dir>/config.toml` with one site.
+/// Writes `<dir>/config.toml` with one site, serialized with the same
+/// `toml` crate the CLI reads it with.
 pub fn write_config(dir: &Path, site: &str, auth: &str, site_path: &Path) -> PathBuf {
+    #[derive(Serialize)]
+    struct Config<'a> {
+        site: BTreeMap<&'a str, Site<'a>>,
+    }
+    #[derive(Serialize)]
+    struct Site<'a> {
+        auth: &'a str,
+        path: &'a Path,
+    }
+
+    let config = Config {
+        site: BTreeMap::from([(
+            site,
+            Site {
+                auth,
+                path: site_path,
+            },
+        )]),
+    };
     let path = dir.join("config.toml");
-    let site_path = site_path.to_string_lossy().replace('\\', "/");
-    let toml = format!(
-        "[site.{}]\nauth = {}\npath = {}\n",
-        toml_string(site),
-        toml_string(auth),
-        toml_string(&site_path),
-    );
+    let toml = toml::to_string(&config).expect("serializing the config");
     fs::write(&path, toml).expect("writing the config");
     path
-}
-
-/// Renders `s` as a TOML basic string, quotes included.
-fn toml_string(s: &str) -> String {
-    use std::fmt::Write as _;
-
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\u{c}' => out.push_str("\\f"),
-            '\r' => out.push_str("\\r"),
-            '\0'..='\u{1f}' | '\u{7f}' => {
-                write!(out, "\\u{:04X}", u32::from(c)).unwrap();
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// Builds the CLI from the product workspace with the developer's toolchain.
@@ -161,12 +152,16 @@ mod tests {
     }
 
     #[test]
-    fn toml_string_escapes_per_spec() {
-        assert_eq!(toml_string("plain"), r#""plain""#);
-        assert_eq!(toml_string(r#"a"b"#), r#""a\"b""#);
-        assert_eq!(toml_string(r"C:\x"), r#""C:\\x""#);
-        assert_eq!(toml_string("a\nb\tc"), r#""a\nb\tc""#);
-        assert_eq!(toml_string("\u{1}\u{7f}"), r#""\u0001\u007F""#);
-        assert_eq!(toml_string("user:pässword"), r#""user:pässword""#);
+    fn write_config_round_trips_awkward_values() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let site = "a\"b.c";
+        let auth = "user:p\u{e4}ss\\w\"o\nrd\u{1}";
+        let site_path = Path::new(r#"C:\some dir\"quoted""#);
+        let config = write_config(dir.path(), site, auth, site_path);
+
+        let parsed: toml::Table = toml::from_str(&fs::read_to_string(config).unwrap()).unwrap();
+        let entry = &parsed["site"][site];
+        assert_eq!(entry["auth"].as_str(), Some(auth));
+        assert_eq!(entry["path"].as_str(), site_path.to_str());
     }
 }
