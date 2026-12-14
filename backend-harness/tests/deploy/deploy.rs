@@ -17,10 +17,12 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
 
+use sha1::{Digest, Sha1};
 use tempfile::TempDir;
 
 use crate::{assert_success, deploy, local_paths, remote_files, write_tree};
@@ -41,10 +43,8 @@ fn deploy_mirrors_tree() {
     assert_success(&deploy(&site, root.path()));
 
     let remote = remote_paths(&site.client());
+    // Equality also means upstream's default files were deleted.
     assert_eq!(remote, local_paths(root.path()));
-    for gone in ["neocities.png", "not_found.html", "robots.txt"] {
-        assert!(!remote.contains(gone), "{gone} still on the server");
-    }
 }
 
 #[test]
@@ -83,7 +83,6 @@ fn redeploy_syncs_changes() {
         ],
     );
     assert_success(&deploy(&site, r));
-    let sha_before = remote_files(&site, |e| e.sha1_hash.clone().unwrap_or_default());
 
     write_tree(
         r,
@@ -95,12 +94,14 @@ fn redeploy_syncs_changes() {
 
     let remote = remote_paths(&site.client());
     assert_eq!(remote, local_paths(r));
-    assert!(
-        !remote.contains("old") && !remote.contains("old/x.html"),
-        "{remote:?}"
-    );
-    let sha_after = remote_files(&site, |e| e.sha1_hash.clone().unwrap_or_default());
-    assert_ne!(sha_before["a.html"], sha_after["a.html"]);
+    let expected = Sha1::digest(b"<p>a v2</p>")
+        .iter()
+        .fold(String::new(), |mut hex, b| {
+            write!(hex, "{b:02x}").unwrap();
+            hex
+        });
+    let sha = remote_files(&site, |e| e.sha1_hash.clone());
+    assert_eq!(sha["a.html"], Some(expected));
 }
 
 #[test]
