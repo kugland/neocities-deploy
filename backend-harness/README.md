@@ -12,8 +12,13 @@ Layout:
 
 - `compose.yml`, `Dockerfile` and `config.yml.ci`: Docker configuration.
 - `seed.rb`: creates a site using upstream's own `Site` model.
-- `tests/live/`: a standalone test crate with a single test binary. It has its
-  own `Cargo.lock` and MSRV (1.89), separate from the product workspace.
+- `tests/`: a standalone test crate with its own `Cargo.lock` and MSRV
+  (1.89), separate from the product workspace. It has two test binaries:
+  - `tests/client/`: `neocities-client` against the API, one file per
+    endpoint.
+  - `tests/deploy/`: the built `neocities-deploy` CLI end to end.
+
+  Both include `tests/common/stack.rs`, which boots the stack and seeds sites.
 - `sync-lock.sh`: synchronises the harness's `Cargo.lock` with the workspace
   lockfile (see [Running](#running)).
 
@@ -28,7 +33,7 @@ You need a running Docker daemon and the `docker compose` CLI on the host.
 
 Podman is untested and unsupported.
 
-The test fixture connects to the daemon through testcontainers, which ignores
+The test harness connects to the daemon through testcontainers, which ignores
 Docker contexts. It automatically detects the standard Docker socket paths,
 including those used by Docker Desktop and rootless Docker. With colima,
 OrbStack or any other context-based setup, set `DOCKER_HOST` to the active
@@ -71,10 +76,10 @@ Running `live-test` may leave `backend-harness/Cargo.lock` modified. You can
 commit it along with the change that caused it, or leave it as is, since CI
 runs the same sync.
 
-Pass a test name filter to run a subset, e.g. `live-test contract::` or
-`live-test scenarios::deploy_mirrors_tree`. cargo-nextest is unsupported:
-the fixture starts the containers once per test binary, whereas nextest runs
-each test in its own process.
+Pass `--test client` or `--test deploy` to run one binary, and a test name
+filter to run a subset, e.g. `live-test --test deploy deploy_mirrors_tree`.
+cargo-nextest is unsupported: each test binary starts the containers once,
+whereas nextest runs each test in its own process.
 
 ## Initial build and subsequent runs
 
@@ -164,8 +169,8 @@ Sinatra's HTML debug page.
 Use live tests for server behaviour that cannot be verified with mocks. Use
 mock tests for everything else.
 
-- Per-endpoint client checks go in `tests/live/contract.rs`.
-- End-to-end CLI runs go in `tests/live/scenarios.rs`.
+- Per-endpoint client checks go in `tests/client/<endpoint>.rs`.
+- End-to-end CLI runs go in `tests/deploy/`.
 
-Seed a fresh site with `fixture::seed_site` in every test, and don't share
+Seed a fresh site with `stack::seed_site` in every test, and don't share
 sites between tests.
