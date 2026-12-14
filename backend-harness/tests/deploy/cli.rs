@@ -95,20 +95,26 @@ fn parse_cli_artifact(cargo_json: &str) -> Option<PathBuf> {
 
 #[test]
 fn parse_cli_artifact_finds_executable() {
-    let json = concat!(
-        r#"{"reason":"compiler-artifact","target":{"name":"neocities-client"},"executable":null}"#,
-        "\n",
-        r#"{"reason":"compiler-artifact","target":{"name":"neocities-deploy"},"executable":"/r/target/debug/neocities-deploy"}"#,
-        "\n",
-        r#"{"reason":"build-finished","success":true}"#,
-        "\n"
-    );
+    use serde_json::json;
+
+    let lines = [
+        json!({
+            "reason": "compiler-artifact",
+            "target": { "name": "neocities-client" },
+            "executable": null,
+        }),
+        json!({
+            "reason": "compiler-artifact",
+            "target": { "name": "neocities-deploy" },
+            "executable": "/r/target/debug/neocities-deploy",
+        }),
+        json!({ "reason": "build-finished", "success": true }),
+    ];
+    let stdout: String = lines.iter().map(|l| format!("{l}\n")).collect();
     assert_eq!(
-        parse_cli_artifact(json),
+        parse_cli_artifact(&stdout),
         Some(PathBuf::from("/r/target/debug/neocities-deploy"))
     );
-    assert_eq!(
-        parse_cli_artifact(r#"{"reason":"build-finished","success":false}"#),
-        None
-    );
+    let failed = json!({ "reason": "build-finished", "success": false });
+    assert_eq!(parse_cli_artifact(&failed.to_string()), None);
 }

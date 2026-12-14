@@ -361,8 +361,13 @@ mod tests {
 
     #[test]
     fn parse_seed_output_takes_last_json_line() {
-        let out = "warning: some gem noise\n{\"username\":\"lt-0a1b2c3d\",\"password\":\"pw-lt-0a1b2c3d\",\"api_key\":\"k\"}\n";
-        let s = parse_seed_output(out).unwrap();
+        let site = serde_json::json!({
+            "username": "lt-0a1b2c3d",
+            "password": "pw-lt-0a1b2c3d",
+            "api_key": "k",
+        });
+        let out = format!("warning: some gem noise\n{site}\n");
+        let s = parse_seed_output(&out).unwrap();
         assert_eq!(
             (s.username.as_str(), s.password.as_str(), s.api_key.as_str()),
             ("lt-0a1b2c3d", "pw-lt-0a1b2c3d", "k")
