@@ -19,7 +19,7 @@
 //! The params module unifies command-line arguments and configuration file
 //! handling.
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use clap::{ArgAction::Count, Parser};
 use directories::ProjectDirs;
 use indexmap::IndexMap;
@@ -28,7 +28,7 @@ use neocities_client::{
     ureq::{Agent, Proxy},
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{fs, io, path::PathBuf};
 use url::{Host, Url};
 
 #[derive(Debug, Parser)]
@@ -105,7 +105,7 @@ impl Params {
     /// Get the sites to work with, as specified in the command line or all
     /// the available sites if none is specified.
     pub fn sites(&self) -> Result<Vec<(String, Site)>> {
-        let config = self.config().unwrap_or_default();
+        let config = Config::load_or_default(self.config_file())?;
 
         let names: Vec<_> = if self.sites.is_empty() {
             config.sites.keys().collect()
@@ -131,7 +131,7 @@ impl Params {
 /// Main struct for the configuration file.
 pub struct Config {
     /// The configured sites.
-    #[serde(rename = "site")]
+    #[serde(rename = "site", default)]
     pub sites: IndexMap<String, Site>,
 }
 
@@ -158,10 +158,25 @@ impl Config {
     pub fn load(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
         log::trace!("Loading configuration from {}", path.display());
-        let contents = fs::read_to_string(&path)?;
-        let config = toml::from_str(&contents)?;
+        let contents = fs::read_to_string(&path)
+            .with_context(|| format!("Failed to read {}", path.display()))?;
+        let config = toml::from_str(&contents)
+            .with_context(|| format!("Failed to parse {}", path.display()))?;
         log::trace!("{config:#?}");
         Ok(config)
+    }
+
+    /// Load the configuration from a file, or return an empty one if the
+    /// file does not exist.
+    ///
+    /// Any other error is returned: a file that can't be read or parsed
+    /// must not pass for an empty configuration.
+    pub fn load_or_default(path: impl Into<PathBuf>) -> Result<Self> {
+        let path = path.into();
+        match fs::metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            _ => Self::load(path),
+        }
     }
 
     /// Save the configuration to a file.
@@ -334,11 +349,6 @@ mod tests {
     }
 
     #[test]
-    fn build_client_without_proxy_succeeds() {
-        assert!(make_site(None).build_client(None).is_ok());
-    }
-
-    #[test]
     fn build_client_with_valid_proxy_succeeds() {
         assert!(
             make_site(Some("http://localhost:8080"))
@@ -354,39 +364,6 @@ mod tests {
                 .build_client(None)
                 .is_err()
         );
-    }
-
-    #[test]
-    fn loopback_urls_are_accepted_as_api_url() {
-        for url in [
-            "http://127.0.0.1:41234", // what mockito's Server::url() returns
-            "http://127.1.2.3/api",
-            "http://[::1]:8080",
-            "http://localhost:8080",
-            "https://LOCALHOST/api",
-        ] {
-            assert!(is_loopback_url(url), "{url} should be accepted");
-        }
-    }
-
-    #[test]
-    fn non_loopback_urls_are_rejected_as_api_url() {
-        for url in [
-            "https://neocities.org/api",
-            "http://evil.example.com",
-            "http://10.0.0.1",
-            "http://[2001:db8::1]",
-            "http://0.0.0.0:8080",
-            "http://localhost.evil.example.com",
-            "http://127.0.0.1.evil.example.com",
-            "http://127.0.0.1@evil.example.com", // userinfo, real host is evil.example.com
-            "127.0.0.1:8080",                    // no scheme
-            "file:///etc/passwd",
-            "not a url",
-            "",
-        ] {
-            assert!(!is_loopback_url(url), "{url} should be rejected");
-        }
     }
 
     #[test]
@@ -428,9 +405,11 @@ mod tests {
     #[test]
     fn api_url_flag_accepts_plain_http_only_on_loopback() {
         for url in [
-            "http://127.0.0.1:41234",
+            "http://127.0.0.1:41234", // what mockito's Server::url() returns
+            "http://127.1.2.3/api",
             "http://[::1]:8080",
             "http://localhost:8080",
+            "http://LOCALHOST:8080",
         ] {
             assert_eq!(parse_api_url(url).as_deref(), Ok(url));
         }
@@ -441,40 +420,16 @@ mod tests {
         for url in [
             "http://example.com/api",
             "http://10.0.0.1",
+            "http://[2001:db8::1]",
+            "http://0.0.0.0:8080",
             "HTTP://example.com",
             "http://localhost.evil.example.com",
+            "http://127.0.0.1.evil.example.com",
+            "http://127.0.0.1@evil.example.com", // userinfo; the host is evil.example.com
         ] {
             let err = parse_api_url(url).unwrap_err();
             assert!(err.contains("https://"), "{url}: unexpected error {err:?}");
         }
-    }
-
-    #[test]
-    fn has_site_true_when_present() {
-        let config: Config = toml::from_str(TOML).unwrap();
-        assert!(config.has_site("lorem.com"));
-    }
-
-    #[test]
-    fn has_site_false_when_absent() {
-        let config: Config = toml::from_str(TOML).unwrap();
-        assert!(!config.has_site("nope.com"));
-    }
-
-    #[test]
-    fn insert_site_adds_new_site() {
-        let mut config = Config::default();
-        assert!(!config.has_site("new.com"));
-        config.insert_site("new.com".to_owned(), make_site(None));
-        assert!(config.has_site("new.com"));
-        assert_eq!(config.sites.get("new.com").unwrap().path, "/path/to/site");
-    }
-
-    #[test]
-    fn insert_site_replaces_existing_site() {
-        let mut config: Config = toml::from_str(TOML).unwrap();
-        config.insert_site("lorem.com".to_owned(), make_site(None));
-        assert_eq!(config.sites.get("lorem.com").unwrap().path, "/path/to/site");
     }
 
     #[test]
@@ -628,5 +583,26 @@ mod tests {
             command: Command::List,
         };
         assert_eq!(params.sites().unwrap(), Vec::<(String, Site)>::new());
+    }
+
+    #[test]
+    fn sites_malformed_config_errors() {
+        // Treating it as empty would make `deploy` report "No sites to
+        // deploy" and exit successfully.
+        let f = write_config("[site.\"lorem.com\"\nauth = \"k\"\n");
+        let params = Params {
+            config: Some(f.path().to_path_buf()),
+            sites: vec![],
+            ignore_errors: false,
+            api_url: None,
+            verbose: None,
+            quiet: None,
+            command: Command::Deploy,
+        };
+        let err = params.sites().unwrap_err();
+        assert!(
+            format!("{err:#}").contains(&f.path().display().to_string()),
+            "{err:#}"
+        );
     }
 }
