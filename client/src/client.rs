@@ -169,7 +169,7 @@ impl Client {
     /// Delete one or more files from the website.
     pub fn delete(&self, paths: &[&str]) -> Result<()> {
         #[cfg(debug_assertions)]
-        log::trace!("Deleting files {:?}", paths);
+        log::trace!("Deleting files {paths:?}");
         let form = paths
             .iter()
             .map(|path| ("filenames[]", *path))
@@ -178,8 +178,8 @@ impl Client {
             .send_form(form)
             .map_err(Error::from)
             .and_then(|res| parse_response::<String>("message", res))
-            .inspect(|msg| log::trace!("{}", msg))
-            .inspect_err(|e| log::debug!("{}", e))
+            .inspect(|msg| log::trace!("{msg}"))
+            .inspect_err(|e| log::debug!("{e}"))
             .and(Ok(()))
     }
 
@@ -191,8 +191,8 @@ impl Client {
             .call()
             .map_err(Error::from)
             .and_then(|res| parse_response::<Info>("info", res))
-            .inspect(|info| log::trace!("{:?}", info))
-            .inspect_err(|e| log::debug!("{}", e))
+            .inspect(|info| log::trace!("{info:?}"))
+            .inspect_err(|e| log::debug!("{e}"))
     }
 
     /// Get an API key for the website.
@@ -204,7 +204,7 @@ impl Client {
             .map_err(Error::from)
             .and_then(|res| parse_response::<String>("api_key", res))
             .inspect(|_| log::trace!("Got an API key: <redacted>"))
-            .inspect_err(|e| log::debug!("{}", e))
+            .inspect_err(|e| log::debug!("{e}"))
     }
 
     /// List the files on the website.
@@ -215,8 +215,8 @@ impl Client {
             .call()
             .map_err(Error::from)
             .and_then(|res| parse_response::<Vec<ListEntry>>("files", res))
-            .inspect(|list| log::trace!("{:?}", list))
-            .inspect_err(|e| log::debug!("{}", e))
+            .inspect(|list| log::trace!("{list:?}"))
+            .inspect_err(|e| log::debug!("{e}"))
     }
 
     /// Upload one or more files to the website.
@@ -253,8 +253,8 @@ impl Client {
             .send(&post_body[..])
             .map_err(Error::from)
             .and_then(|res| parse_response::<String>("message", res))
-            .inspect(|list| log::trace!("{:?}", list))
-            .inspect_err(|e| log::debug!("{}", e))
+            .inspect(|list| log::trace!("{list:?}"))
+            .inspect_err(|e| log::debug!("{e}"))
             .and(Ok(()))
     }
 
@@ -929,7 +929,7 @@ mod tests {
         let err = client.list().unwrap_err();
         mock.assert();
         let Error::Api { kind, message } = err else {
-            panic!("expected Error::Api, got {:?}", err);
+            panic!("expected Error::Api, got {err:?}");
         };
         assert_eq!(kind, ErrorKind::Status);
         assert!(message.starts_with("503 "));

@@ -140,7 +140,7 @@ where
             if matches!(err, Error::Json { .. }) && (400..=599).contains(&status) {
                 Error::Api {
                     kind: ErrorKind::Status,
-                    message: format!("{} {}", status, status_text),
+                    message: format!("{status} {status_text}"),
                 }
             } else {
                 err
@@ -227,7 +227,7 @@ mod tests {
         let res = make_response(401, "not json");
         let err = parse_response::<String>("foobar", res).unwrap_err();
         let Error::Api { message, kind } = err else {
-            panic!("Expected an Error::Api {{ .. }}, got {:?}", err);
+            panic!("Expected an Error::Api {{ .. }}, got {err:?}");
         };
         assert_eq!(kind, ErrorKind::Status);
         assert_eq!(message, "401 Unauthorized");
@@ -257,7 +257,7 @@ mod tests {
         let res = make_response(200, r#"{ "result": "error" }"#);
         let err = parse_response::<String>("foobar", res).unwrap_err();
         let Error::Api { message, kind } = err else {
-            panic!("Expected Error::Api, got {:?}", err);
+            panic!("Expected Error::Api, got {err:?}");
         };
         assert_eq!(kind, ErrorKind::Unknown);
         assert_eq!(message, "No error message provided");
@@ -272,7 +272,7 @@ mod tests {
         );
         let err = parse_response::<String>("foobar", res).unwrap_err();
         let Error::Api { message, kind } = err else {
-            panic!("Expected Error::Api, got {:?}", err);
+            panic!("Expected Error::Api, got {err:?}");
         };
         assert_eq!(kind, ErrorKind::Unknown);
         assert_eq!(message, "hi");
@@ -283,7 +283,7 @@ mod tests {
         let res = make_response(500, "<html>boom</html>");
         let err = parse_response::<String>("foobar", res).unwrap_err();
         let Error::Api { kind, message } = err else {
-            panic!("Expected Error::Api, got {:?}", err);
+            panic!("Expected Error::Api, got {err:?}");
         };
         assert_eq!(kind, ErrorKind::Status);
         assert_eq!(message, "500 Internal Server Error");
