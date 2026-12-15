@@ -29,6 +29,7 @@ use itertools::{
 };
 use neocities_client::{Client, ErrorKind, MAX_UPLOAD_SIZE};
 use parse_display::Display;
+use std::collections::HashSet;
 use std::fs;
 
 /// Deploy local files to the site(s).
@@ -230,6 +231,8 @@ impl Action {
     fn make_strategy(local: Vec<Entry>, remote: Vec<Entry>) -> Vec<Action> {
         use Action::{DeleteRemote, Upload};
 
+        // Remote directories already marked for deletion.
+        let mut deleted_dirs = HashSet::new();
         local
             .into_iter()
             .merge_join_by(remote, |a, b| a.path.cmp(&b.path))
@@ -255,17 +258,29 @@ impl Action {
                     _ => vec![],
                 },
             })
-            .fold(Vec::new(), |mut acc, action| {
-                // After the deletion of a directory, skip the deletion of its
-                // children; otherwise, we would get errors because the
-                // children would already be gone when we try to delete them.
-                match (acc.last(), &action) {
-                    (Some(DeleteRemote(last)), DeleteRemote(cur))
-                        if cur.path.starts_with(&format!("{}/", last.path)) => {}
-                    _ => acc.push(action),
+            .filter(|action| {
+                // After the deletion of a directory, skip the deletion of
+                // anything under it; otherwise, we would get errors because
+                // those entries would already be gone when we try to delete
+                // them. They don't always come right after the directory:
+                // siblings such as `a-b` and `a.txt` sort between `a` and
+                // `a/…`.
+                let DeleteRemote(entry) = action else {
+                    return true;
+                };
+                let under_deleted_dir = entry
+                    .path
+                    .match_indices('/')
+                    .any(|(i, _)| deleted_dirs.contains(&entry.path[..i]));
+                if under_deleted_dir {
+                    return false;
                 }
-                acc
+                if !entry.is_file() {
+                    deleted_dirs.insert(entry.path.clone());
+                }
+                true
             })
+            .collect()
     }
 }
 
@@ -391,6 +406,42 @@ mod tests {
             vec![
                 Action::DeleteRemote(remote[0].clone()),
                 Action::DeleteRemote(remote[1].clone()),
+            ]
+        );
+    }
+
+    #[test]
+    fn strategy_dedup_children_sorted_after_a_sibling() {
+        // '-' and '.' sort before '/', so siblings of a deleted directory can
+        // come between it and its children. Deleting a child that is already
+        // gone fails with `missing_files` and aborts the deploy.
+        let remote = vec![
+            dir("a"),
+            file("a-b", "h1"),
+            dir("a.d"),
+            file("a.d/x", "h2"),
+            file("a/c", "h3"),
+            file("a/d/e", "h4"),
+        ];
+        assert_eq!(
+            Action::make_strategy(vec![], remote.clone()),
+            vec![
+                Action::DeleteRemote(remote[0].clone()),
+                Action::DeleteRemote(remote[1].clone()),
+                Action::DeleteRemote(remote[2].clone()),
+            ]
+        );
+    }
+
+    #[test]
+    fn strategy_dedup_children_of_dir_replaced_by_local_file() {
+        let local = vec![file("x", "h1")];
+        let remote = vec![dir("x"), file("x/y", "h2")];
+        assert_eq!(
+            Action::make_strategy(local.clone(), remote.clone()),
+            vec![
+                Action::DeleteRemote(remote[0].clone()),
+                Action::Upload(local[0].clone()),
             ]
         );
     }
