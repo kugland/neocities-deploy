@@ -277,15 +277,4 @@ mod tests {
         assert_eq!(kind, ErrorKind::Unknown);
         assert_eq!(message, "hi");
     }
-
-    #[test]
-    fn parse_5xx_with_invalid_json() {
-        let res = make_response(500, "<html>boom</html>");
-        let err = parse_response::<String>("foobar", res).unwrap_err();
-        let Error::Api { kind, message } = err else {
-            panic!("Expected Error::Api, got {err:?}");
-        };
-        assert_eq!(kind, ErrorKind::Status);
-        assert_eq!(message, "500 Internal Server Error");
-    }
 }

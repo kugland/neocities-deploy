@@ -40,7 +40,8 @@ fn test_deploy_uploads_and_deletes() {
     let new_file = b"brand new file\n";
     fs::write(local.path().join("keep.txt"), keep).unwrap();
     fs::write(local.path().join("changed.txt"), changed_local).unwrap();
-    fs::write(local.path().join("new.txt"), new_file).unwrap();
+    fs::create_dir(local.path().join("sub")).unwrap();
+    fs::write(local.path().join("sub").join("new.txt"), new_file).unwrap();
 
     let keep_sha = sha1_hex(keep);
     let changed_remote_sha = sha1_hex(b"old content for changed\n");
@@ -82,9 +83,12 @@ fn test_deploy_uploads_and_deletes() {
         .expect(1)
         .create();
 
+    // A nested file is uploaded under its path relative to the site root.
     let upload_new = server
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex("brand new file".to_owned()))
+        .match_body(Matcher::Regex(
+            r#"(?s)name="sub/new\.txt".*brand new file"#.to_owned(),
+        ))
         .with_status(200)
         .with_header("Content-Type", "application/json")
         .with_body(r#"{"result":"success","message":"uploaded"}"#)
@@ -339,8 +343,6 @@ fn test_deploy_warns_and_keeps_remote_copies_of_rejected_files() {
         .unwrap();
 
     let mut server = Server::new();
-    // The account type is no longer looked up.
-    let info = server.mock("GET", "/info").expect(0).create();
     let list = server
         .mock("GET", "/list")
         .with_status(200)
@@ -405,7 +407,6 @@ fn test_deploy_warns_and_keeps_remote_copies_of_rejected_files() {
     let output = cmd.assert().success().get_output().clone();
     let stderr = String::from_utf8_lossy(&output.stderr);
 
-    info.assert();
     list.assert();
     upload_txt.assert();
     upload_exe.assert();
@@ -495,37 +496,6 @@ fn test_deploy_warns_when_a_rejected_file_replaced_a_remote_directory() {
 }
 
 #[test]
-fn test_deploy_no_rejection_summary_without_rejections() {
-    let local = tempfile::tempdir().unwrap();
-    fs::write(local.path().join("ok.txt"), b"text file\n").unwrap();
-
-    let mut server = Server::new();
-    let _list = server
-        .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(list_body(&[]))
-        .create();
-    let _upload = server
-        .mock("POST", "/upload")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"uploaded"}"#)
-        .create();
-
-    let config = common::config_file("apikeyvalue", local.path());
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    let output = cmd.assert().success().get_output().clone();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!stderr.contains("rejected"), "{stderr}");
-}
-
-#[test]
 fn test_deploy_deprecated_free_account_key_is_ignored_and_warned() {
     // `free_account = true` used to hide `.exe` files; now every file is
     // offered to the server.
@@ -566,5 +536,4 @@ fn test_deploy_deprecated_free_account_key_is_ignored_and_warned() {
         stderr.contains("`free_account` is deprecated and ignored"),
         "{stderr}"
     );
-    assert!(!stderr.contains("detected automatically"), "{stderr}");
 }

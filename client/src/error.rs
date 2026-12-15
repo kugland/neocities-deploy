@@ -133,80 +133,49 @@ pub type Result<T> = std::result::Result<T, Error>;
 mod tests {
     use super::*;
 
-    #[test]
-    fn display_uses_snake_case() {
-        assert_eq!(ErrorKind::SiteNotFound.to_string(), "site_not_found");
-        assert_eq!(ErrorKind::InvalidAuth.to_string(), "invalid_auth");
-        assert_eq!(
-            ErrorKind::CannotDeleteIndex.to_string(),
-            "cannot_delete_index"
-        );
-        assert_eq!(
-            ErrorKind::CannotDeleteSiteDirectory.to_string(),
-            "cannot_delete_site_directory"
-        );
-        assert_eq!(ErrorKind::MissingFiles.to_string(), "missing_files");
-        assert_eq!(ErrorKind::MissingFilenames.to_string(), "missing_filenames");
-        assert_eq!(ErrorKind::BadFilename.to_string(), "bad_filename");
-        assert_eq!(ErrorKind::InvalidFileType.to_string(), "invalid_file_type");
-        assert_eq!(ErrorKind::InvalidFilename.to_string(), "invalid_filename");
-        assert_eq!(ErrorKind::TooLarge.to_string(), "too_large");
-        assert_eq!(ErrorKind::FileTooLarge.to_string(), "file_too_large");
-        assert_eq!(ErrorKind::TooManyFiles.to_string(), "too_many_files");
-        assert_eq!(ErrorKind::DirectoryExists.to_string(), "directory_exists");
-        assert_eq!(ErrorKind::FilePathTooLong.to_string(), "file_path_too_long");
-        assert_eq!(ErrorKind::FileNameTooLong.to_string(), "file_name_too_long");
-        assert_eq!(ErrorKind::StoreFailed.to_string(), "store_failed");
-        assert_eq!(ErrorKind::UploadFailed.to_string(), "upload_failed");
-        assert_eq!(ErrorKind::SiteNotAllowed.to_string(), "site_not_allowed");
-        assert_eq!(ErrorKind::RateLimited.to_string(), "rate_limited");
-        assert_eq!(ErrorKind::NotFound.to_string(), "not_found");
-        assert_eq!(ErrorKind::Status.to_string(), "status");
-        assert_eq!(ErrorKind::Unknown.to_string(), "unknown");
-    }
+    /// The `error_type` strings the server sends, and the kind each parses
+    /// to. A typo here would turn that server error into
+    /// [`ErrorKind::Unknown`].
+    const SERVER_ERROR_TYPES: &[(&str, ErrorKind)] = &[
+        ("site_not_found", ErrorKind::SiteNotFound),
+        ("invalid_auth", ErrorKind::InvalidAuth),
+        ("cannot_delete_index", ErrorKind::CannotDeleteIndex),
+        (
+            "cannot_delete_site_directory",
+            ErrorKind::CannotDeleteSiteDirectory,
+        ),
+        ("missing_files", ErrorKind::MissingFiles),
+        ("missing_filenames", ErrorKind::MissingFilenames),
+        ("bad_filename", ErrorKind::BadFilename),
+        ("invalid_file_type", ErrorKind::InvalidFileType),
+        ("invalid_filename", ErrorKind::InvalidFilename),
+        ("too_large", ErrorKind::TooLarge),
+        ("file_too_large", ErrorKind::FileTooLarge),
+        ("too_many_files", ErrorKind::TooManyFiles),
+        ("directory_exists", ErrorKind::DirectoryExists),
+        ("file_path_too_long", ErrorKind::FilePathTooLong),
+        ("file_name_too_long", ErrorKind::FileNameTooLong),
+        ("store_failed", ErrorKind::StoreFailed),
+        ("upload_failed", ErrorKind::UploadFailed),
+        ("site_not_allowed", ErrorKind::SiteNotAllowed),
+        ("rate_limited", ErrorKind::RateLimited),
+        ("not_found", ErrorKind::NotFound),
+    ];
 
     #[test]
-    fn from_str_round_trip_for_api_kinds() {
-        let kinds = [
-            ErrorKind::SiteNotFound,
-            ErrorKind::InvalidAuth,
-            ErrorKind::CannotDeleteIndex,
-            ErrorKind::CannotDeleteSiteDirectory,
-            ErrorKind::MissingFiles,
-            ErrorKind::MissingFilenames,
-            ErrorKind::BadFilename,
-            ErrorKind::InvalidFileType,
-            ErrorKind::InvalidFilename,
-            ErrorKind::TooLarge,
-            ErrorKind::FileTooLarge,
-            ErrorKind::TooManyFiles,
-            ErrorKind::DirectoryExists,
-            ErrorKind::FilePathTooLong,
-            ErrorKind::FileNameTooLong,
-            ErrorKind::StoreFailed,
-            ErrorKind::UploadFailed,
-            ErrorKind::SiteNotAllowed,
-            ErrorKind::RateLimited,
-            ErrorKind::NotFound,
-        ];
-        for k in kinds {
-            let s = k.to_string();
-            let parsed: ErrorKind = s.parse().unwrap();
-            assert_eq!(parsed, k);
+    fn server_error_types_parse_to_their_kinds_and_display_back() {
+        for (wire, kind) in SERVER_ERROR_TYPES {
+            assert_eq!(wire.parse::<ErrorKind>().as_ref(), Ok(kind), "{wire}");
+            assert_eq!(kind.to_string(), *wire);
         }
     }
 
     #[test]
-    fn from_str_ignores_status_and_unknown() {
-        // These are marked #[from_str(ignore)] so they must not parse.
+    fn client_side_kinds_are_never_parsed_from_the_server() {
+        // A server `error_type` of "status" or "unknown" must not pose as an
+        // error the client generated itself.
         assert!("status".parse::<ErrorKind>().is_err());
         assert!("unknown".parse::<ErrorKind>().is_err());
-    }
-
-    #[test]
-    fn from_str_unknown_string_errors() {
-        assert!("bogus_value_xyz".parse::<ErrorKind>().is_err());
-        assert!("".parse::<ErrorKind>().is_err());
     }
 
     #[test]

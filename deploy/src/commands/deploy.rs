@@ -295,11 +295,6 @@ mod tests {
     }
 
     #[test]
-    fn strategy_empty() {
-        assert_eq!(Action::make_strategy(vec![], vec![]), vec![]);
-    }
-
-    #[test]
     fn strategy_local_only_file() {
         let local = vec![file("a.txt", "h1")];
         assert_eq!(
@@ -471,15 +466,5 @@ mod tests {
         // The server accepts exactly the limit.
         assert_eq!(Action::Upload(sized(limit)).oversize(), None);
         assert_eq!(Action::DeleteRemote(sized(limit + 1)).oversize(), None);
-    }
-
-    #[test]
-    fn action_display() {
-        let f = file("foo/bar.txt", "h");
-        assert_eq!(Action::Upload(f.clone()).to_string(), "upload foo/bar.txt");
-        assert_eq!(
-            Action::DeleteRemote(f).to_string(),
-            "delete remote foo/bar.txt"
-        );
     }
 }

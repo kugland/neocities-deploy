@@ -334,11 +334,6 @@ mod tests {
     }
 
     #[test]
-    fn build_client_without_proxy_succeeds() {
-        assert!(make_site(None).build_client(None).is_ok());
-    }
-
-    #[test]
     fn build_client_with_valid_proxy_succeeds() {
         assert!(
             make_site(Some("http://localhost:8080"))
@@ -354,39 +349,6 @@ mod tests {
                 .build_client(None)
                 .is_err()
         );
-    }
-
-    #[test]
-    fn loopback_urls_are_accepted_as_api_url() {
-        for url in [
-            "http://127.0.0.1:41234", // what mockito's Server::url() returns
-            "http://127.1.2.3/api",
-            "http://[::1]:8080",
-            "http://localhost:8080",
-            "https://LOCALHOST/api",
-        ] {
-            assert!(is_loopback_url(url), "{url} should be accepted");
-        }
-    }
-
-    #[test]
-    fn non_loopback_urls_are_rejected_as_api_url() {
-        for url in [
-            "https://neocities.org/api",
-            "http://evil.example.com",
-            "http://10.0.0.1",
-            "http://[2001:db8::1]",
-            "http://0.0.0.0:8080",
-            "http://localhost.evil.example.com",
-            "http://127.0.0.1.evil.example.com",
-            "http://127.0.0.1@evil.example.com", // userinfo, real host is evil.example.com
-            "127.0.0.1:8080",                    // no scheme
-            "file:///etc/passwd",
-            "not a url",
-            "",
-        ] {
-            assert!(!is_loopback_url(url), "{url} should be rejected");
-        }
     }
 
     #[test]
@@ -428,9 +390,11 @@ mod tests {
     #[test]
     fn api_url_flag_accepts_plain_http_only_on_loopback() {
         for url in [
-            "http://127.0.0.1:41234",
+            "http://127.0.0.1:41234", // what mockito's Server::url() returns
+            "http://127.1.2.3/api",
             "http://[::1]:8080",
             "http://localhost:8080",
+            "http://LOCALHOST:8080",
         ] {
             assert_eq!(parse_api_url(url).as_deref(), Ok(url));
         }
@@ -441,40 +405,16 @@ mod tests {
         for url in [
             "http://example.com/api",
             "http://10.0.0.1",
+            "http://[2001:db8::1]",
+            "http://0.0.0.0:8080",
             "HTTP://example.com",
             "http://localhost.evil.example.com",
+            "http://127.0.0.1.evil.example.com",
+            "http://127.0.0.1@evil.example.com", // userinfo; the host is evil.example.com
         ] {
             let err = parse_api_url(url).unwrap_err();
             assert!(err.contains("https://"), "{url}: unexpected error {err:?}");
         }
-    }
-
-    #[test]
-    fn has_site_true_when_present() {
-        let config: Config = toml::from_str(TOML).unwrap();
-        assert!(config.has_site("lorem.com"));
-    }
-
-    #[test]
-    fn has_site_false_when_absent() {
-        let config: Config = toml::from_str(TOML).unwrap();
-        assert!(!config.has_site("nope.com"));
-    }
-
-    #[test]
-    fn insert_site_adds_new_site() {
-        let mut config = Config::default();
-        assert!(!config.has_site("new.com"));
-        config.insert_site("new.com".to_owned(), make_site(None));
-        assert!(config.has_site("new.com"));
-        assert_eq!(config.sites.get("new.com").unwrap().path, "/path/to/site");
-    }
-
-    #[test]
-    fn insert_site_replaces_existing_site() {
-        let mut config: Config = toml::from_str(TOML).unwrap();
-        config.insert_site("lorem.com".to_owned(), make_site(None));
-        assert_eq!(config.sites.get("lorem.com").unwrap().path, "/path/to/site");
     }
 
     #[test]

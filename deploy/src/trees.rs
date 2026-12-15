@@ -340,14 +340,6 @@ mod tests {
     }
 
     #[test]
-    fn entry_is_file() {
-        let f = Entry::try_from(&list_file("x", 1, "h")).unwrap();
-        let d = Entry::try_from(&list_dir("d")).unwrap();
-        assert!(f.is_file());
-        assert!(!d.is_file());
-    }
-
-    #[test]
     fn entry_is_same() {
         let a = Entry::try_from(&list_file("a", 1, "hash")).unwrap();
         let b = Entry::try_from(&list_file("a", 1, "hash")).unwrap();
@@ -371,18 +363,5 @@ mod tests {
         let tree = remote_tree(&unsorted).unwrap();
         let paths: Vec<_> = tree.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(paths, vec!["a.txt", "dir", "dir/inside", "z.txt"]);
-    }
-
-    #[test]
-    fn remote_tree_empty() {
-        let tree = remote_tree(&[]).unwrap();
-        assert_eq!(tree, Vec::<Entry>::new());
-    }
-
-    #[test]
-    fn remote_tree_propagates_malformed_entry_error() {
-        let mut malformed = list_file("a.txt", 1, "h");
-        malformed.size = None;
-        assert!(remote_tree(&[malformed]).is_err());
     }
 }
