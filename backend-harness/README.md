@@ -17,7 +17,9 @@ Layout:
   one of its default members, so a plain `cargo test` at the root leaves it
   out. It has two test binaries:
   - `tests/client/`: `neocities-client` against the API, one file per
-    endpoint.
+    endpoint, plus `builder.rs` (client configuration and transport errors)
+    and `extensions.rs` (the free-site extension list against upstream's
+    model). `main.rs` lists the error kinds left untested and why.
   - `tests/deploy/`: the built `neocities-deploy` CLI end to end.
 
   Both link the crate's library, `harness` (`src/lib.rs`), which starts the

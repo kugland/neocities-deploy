@@ -23,3 +23,26 @@ fn sitename_is_seed_username() {
     let site = seed_site(SeedOptions::default());
     assert_eq!(site.client().info().unwrap().sitename, site.username);
 }
+
+#[test]
+#[allow(deprecated)]
+fn free_site_reports_every_field() {
+    let site = seed_site(SeedOptions::default());
+    let info = site.client().info().unwrap();
+    assert!(!info.supporter);
+    assert_eq!(info.domain, None);
+    assert_eq!(info.tags, Vec::<String>::new());
+    assert!(!info.created_at.is_empty());
+    // The seed sets `site_updated_at`, so a fresh seed site has one.
+    assert!(info.last_updated.is_some());
+    assert_eq!(info.latest_ipfs_hash, None);
+}
+
+#[test]
+fn supporter_site_reports_supporter() {
+    let site = seed_site(SeedOptions {
+        supporter: true,
+        ..Default::default()
+    });
+    assert!(site.client().info().unwrap().supporter);
+}

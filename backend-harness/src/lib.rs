@@ -248,6 +248,27 @@ pub fn seed_site(options: SeedOptions) -> SeedSite {
     parse_seed_output(&stdout).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// Upstream's `Site::VALID_EXTENSIONS`, read from the running app.
+///
+/// # Panics
+///
+/// With the output, if the app can't be queried or prints no list.
+#[must_use]
+pub fn upstream_valid_extensions() -> Vec<String> {
+    port();
+    let script = "require 'json'; require './environment'; \
+                  puts JSON.generate(Site::VALID_EXTENSIONS)";
+    let stdout = compose(&["exec", "-T", "app", "bundle", "exec", "ruby", "-e", script])
+        .unwrap_or_else(|e| panic!("reading Site::VALID_EXTENSIONS failed: {e}"));
+    // Gem noise may precede the list, as with the seed.
+    stdout
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .and_then(|l| serde_json::from_str(l).ok())
+        .unwrap_or_else(|| panic!("no extension list in the output:\n{stdout}"))
+}
+
 /// The harness API base URL, e.g. `http://127.0.0.1:56000/api`.
 #[must_use]
 pub fn api_url() -> String {
