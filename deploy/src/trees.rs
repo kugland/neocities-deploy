@@ -21,6 +21,7 @@ use itertools::Itertools;
 use neocities_client::response::ListEntry;
 use sha1::{Digest, Sha1};
 use std::ffi::OsStr;
+use std::fmt::Write;
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
@@ -69,37 +70,42 @@ impl Entry {
     /// Create a new `Entry` from the local file system.
     fn local(root: &Path, entry: &ignore::DirEntry) -> Result<Self> {
         let local_path = entry.path();
+        // `{:?}` shows the bytes that aren't UTF-8; `display()` would hide
+        // them.
+        #[allow(clippy::unnecessary_debug_formatting)]
         let path = local_path
             .strip_prefix(root)
             .unwrap_or_else(|_| entry.path())
             .to_str()
             .ok_or(anyhow!("Non-UTF-8 path: {:?}", entry.path()))?
             .to_owned();
-        let path = if MAIN_SEPARATOR != '/' {
+        let path = if MAIN_SEPARATOR == '/' {
+            path
+        } else {
             // Replace Windows path separators with Unix ones.
             path.replace(MAIN_SEPARATOR, "/")
-        } else {
-            path
         };
         let local_path = Some(local_path.canonicalize()?);
         let metadata = entry.metadata()?;
-        let info = if !metadata.is_dir() {
+        let info = if metadata.is_dir() {
+            None
+        } else {
             let size = metadata.len();
             let sha1_sum = {
                 let contents = fs::read(entry.path())?;
                 Sha1::digest(contents)
                     .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>()
+                    .fold(String::new(), |mut hex, b| {
+                        let _ = write!(hex, "{b:02x}");
+                        hex
+                    })
             };
             Some(FileInfo { size, sha1_sum })
-        } else {
-            None
         };
         Ok(Self {
             path,
-            local_path,
             info,
+            local_path,
         })
     }
 }
@@ -370,7 +376,7 @@ mod tests {
     #[test]
     fn remote_tree_empty() {
         let tree = remote_tree(&[]).unwrap();
-        assert!(tree.is_empty());
+        assert_eq!(tree, Vec::<Entry>::new());
     }
 
     #[test]

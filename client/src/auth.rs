@@ -43,13 +43,14 @@ pub enum Auth {
 impl Auth {
     /// Generate the Authorization HTTP header value for this authentication
     /// method.
+    #[must_use]
     pub fn header(&self) -> String {
         match self {
             Auth::Credentials(user, pass) => {
-                let val = format!("{}:{}", user, pass);
+                let val = format!("{user}:{pass}");
                 format!("Basic {}", BASE64_STANDARD.encode(val))
             }
-            Auth::ApiKey(key) => format!("Bearer {}", key),
+            Auth::ApiKey(key) => format!("Bearer {key}"),
         }
     }
 }
@@ -69,7 +70,7 @@ impl<S: AsRef<str>> From<S> for Auth {
 impl From<Auth> for String {
     fn from(auth: Auth) -> Self {
         match auth {
-            Auth::Credentials(user, pass) => format!("{}:{}", user, pass),
+            Auth::Credentials(user, pass) => format!("{user}:{pass}"),
             Auth::ApiKey(key) => key,
         }
     }
@@ -88,7 +89,7 @@ impl Debug for Auth {
                 let visible: String = key.chars().take(visible_chars).collect();
                 let masked = "*".repeat(key.chars().count() - visible_chars);
                 f.debug_tuple("Auth::ApiKey")
-                    .field(&format!("{}{}", visible, masked))
+                    .field(&format!("{visible}{masked}"))
                     .finish()
             }
         }
@@ -116,7 +117,7 @@ mod tests {
     #[test]
     fn debug_masks_password() {
         let c = Auth::Credentials("alice".into(), "supersecret".into());
-        let s = format!("{:?}", c);
+        let s = format!("{c:?}");
         assert!(s.contains("alice"));
         assert!(!s.contains("supersecret"));
         assert_eq!(s, "Auth::Credentials(\"alice\", \"********\")");
@@ -125,7 +126,7 @@ mod tests {
     #[test]
     fn debug_masks_api_key() {
         let k = Auth::ApiKey("c6275ca833ac06c83926ccb00dff4c82".into());
-        let s = format!("{:?}", k);
+        let s = format!("{k:?}");
         assert!(!s.contains("c6275ca833ac06c83926ccb00dff4c82"));
         // First 6 chars kept, remaining masked with 26 stars (32 - 6).
         assert_eq!(s, "Auth::ApiKey(\"c6275c**************************\")");
@@ -135,14 +136,14 @@ mod tests {
     fn debug_masks_api_key_shorter_than_six_chars() {
         // Must not panic (used to slice `key[0..6]` unconditionally).
         let k = Auth::ApiKey("ab".into());
-        let s = format!("{:?}", k);
+        let s = format!("{k:?}");
         assert_eq!(s, "Auth::ApiKey(\"ab\")");
     }
 
     #[test]
     fn debug_masks_api_key_empty() {
-        let k = Auth::ApiKey("".into());
-        let s = format!("{:?}", k);
+        let k = Auth::ApiKey(String::new());
+        let s = format!("{k:?}");
         assert_eq!(s, "Auth::ApiKey(\"\")");
     }
 

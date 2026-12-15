@@ -21,7 +21,7 @@
 
 This is a Rust library for interacting with the [Neocities](https://neocities.org/)
 API. It is part of the **neocities-deploy** project, a command-line tool for
-deploying a NeoCities site.
+deploying a Neocities site.
 
 This project *is in no way affiliated with Neocities*. It is a personal project
 and is not endorsed by Neocities.

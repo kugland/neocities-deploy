@@ -19,12 +19,16 @@
 use mockito::{Matcher, Server};
 use neocities_client::MAX_UPLOAD_SIZE;
 use sha1::{Digest, Sha1};
+use std::fmt::Write;
 use std::fs;
 
 mod common;
 
 fn sha1_hex(s: &[u8]) -> String {
-    Sha1::digest(s).iter().map(|b| format!("{b:02x}")).collect()
+    Sha1::digest(s).iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
 }
 
 #[test]
