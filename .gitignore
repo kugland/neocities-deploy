@@ -1,4 +1,5 @@
 /target
+/docs/
 /aur/*/*
 !/aur/*/PKGBUILD
 !/aur/*/.SRCINFO
