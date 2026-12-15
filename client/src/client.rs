@@ -167,6 +167,12 @@ impl Client {
     }
 
     /// Delete one or more files from the website.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
+    /// the API returns an error (or a 4xx/5xx status without a JSON body),
+    /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn delete(&self, paths: &[&str]) -> Result<()> {
         #[cfg(debug_assertions)]
         log::trace!("Deleting files {paths:?}");
@@ -184,6 +190,12 @@ impl Client {
     }
 
     /// Get the website info.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
+    /// the API returns an error (or a 4xx/5xx status without a JSON body),
+    /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn info(&self) -> Result<Info> {
         #[cfg(debug_assertions)]
         log::trace!("Getting website info");
@@ -196,6 +208,12 @@ impl Client {
     }
 
     /// Get an API key for the website.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
+    /// the API returns an error (or a 4xx/5xx status without a JSON body),
+    /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn key(&self) -> Result<String> {
         #[cfg(debug_assertions)]
         log::trace!("Getting API key");
@@ -208,6 +226,12 @@ impl Client {
     }
 
     /// List the files on the website.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
+    /// the API returns an error (or a 4xx/5xx status without a JSON body),
+    /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn list(&self) -> Result<Vec<ListEntry>> {
         #[cfg(debug_assertions)]
         log::trace!("Listing files");
@@ -235,6 +259,15 @@ impl Client {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
+    /// the API returns an error (or a 4xx/5xx status without a JSON body),
+    /// and [`Error::Json`] if a successful response can't be parsed.
+    ///
+    /// Returns [`Error::Api`] with [`ErrorKind::InvalidFilename`], without
+    /// sending any request, if a path is not a valid upload path.
     pub fn upload(&self, files: &[(&str, &[u8])]) -> Result<()> {
         #[cfg(debug_assertions)]
         log::trace!(
