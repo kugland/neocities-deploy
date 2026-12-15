@@ -17,7 +17,7 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use harness::*;
-use neocities_client::ErrorKind;
+use neocities_client::{Auth, ErrorKind};
 
 use crate::api_kind;
 
@@ -31,4 +31,22 @@ fn stale_site_password_is_invalid_auth() {
         api_kind(site.password_client().key()),
         ErrorKind::InvalidAuth
     );
+}
+
+#[test]
+fn password_auth_returns_a_working_key() {
+    let site = seed_site(SeedOptions::default());
+    let auth = Auth::from(format!("{}:{}", site.username, site.password));
+    let key = client_with(auth).key().unwrap();
+    let info = client_with(Auth::from(key)).info().unwrap();
+    assert_eq!(info.sitename, site.username);
+}
+
+#[test]
+fn api_key_auth_returns_the_same_key() {
+    let site = seed_site(SeedOptions::default());
+    let key = client_with(Auth::from(site.api_key.as_str()))
+        .key()
+        .unwrap();
+    assert_eq!(key, site.api_key);
 }

@@ -53,3 +53,30 @@ fn directory_is_deleted_recursively() {
         "{left:?}"
     );
 }
+
+#[test]
+fn empty_list_is_missing_filenames() {
+    let site = seed_site(SeedOptions::default());
+    assert_eq!(
+        api_kind(site.client().delete(&[])),
+        ErrorKind::MissingFilenames
+    );
+}
+
+#[test]
+fn site_root_cannot_be_deleted() {
+    let site = seed_site(SeedOptions::default());
+    assert_eq!(
+        api_kind(site.client().delete(&["/"])),
+        ErrorKind::CannotDeleteSiteDirectory
+    );
+}
+
+#[test]
+fn parent_traversal_is_bad_filename() {
+    let site = seed_site(SeedOptions::default());
+    assert_eq!(
+        api_kind(site.client().delete(&["../index.html"])),
+        ErrorKind::BadFilename
+    );
+}

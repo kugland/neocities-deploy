@@ -17,10 +17,27 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 //! Client tests: `neocities-client` against the live API, one module per
-//! endpoint. See backend-harness/README.md.
+//! endpoint, plus `builder` (client configuration and transport errors) and
+//! `extensions` (the free-site extension list). See
+//! backend-harness/README.md.
+//!
+//! Every public function is covered where the server can confirm it. Error
+//! kinds left out on purpose:
+//!
+//! - `TooLarge` (and `MAX_UPLOAD_SIZE`): both triggers need 100 MB or more.
+//! - `TooManyFiles`: needs 15,000 files on a free site.
+//! - `FileTooLarge`: the server checks the total size first, so it can't
+//!   currently send it.
+//! - `StoreFailed`, `UploadFailed`: server-side storage faults.
+//! - `SiteNotFound`, `SiteNotAllowed`: only for `sitename`, which the client
+//!   never sends.
+//! - `RateLimited`: upstream also counts failures per IP, and every test
+//!   shares one IP, so tripping it would fail unrelated tests in parallel.
 
 mod auth;
+mod builder;
 mod delete;
+mod extensions;
 mod info;
 mod key;
 mod list;
