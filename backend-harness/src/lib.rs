@@ -21,13 +21,14 @@
 //! stack start it on first use and panic if setup failed.
 
 use std::collections::BTreeSet;
-use std::fmt::Display;
+use std::fmt::{Display, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 use neocities_client::{Auth, Client};
 use serde::Deserialize;
+use sha1::{Digest, Sha1};
 
 /// The compose project; fixed so a warm stack is reused across runs. Every
 /// checkout shares it, so runs from worktrees whose harness differs (another
@@ -265,6 +266,17 @@ pub fn remote_paths(client: &Client) -> BTreeSet<String> {
         .collect()
 }
 
+/// The lowercase hex SHA-1 of `content`, as `/api/list` reports it.
+#[must_use]
+pub fn sha1_hex(content: &[u8]) -> String {
+    Sha1::digest(content)
+        .iter()
+        .fold(String::new(), |mut hex, b| {
+            write!(hex, "{b:02x}").unwrap();
+            hex
+        })
+}
+
 /// Parses the seed's last non-empty stdout line; gem noise may precede it.
 fn parse_seed_output(stdout: &str) -> Result<SeedSite, String> {
     let line = stdout
@@ -279,6 +291,11 @@ fn parse_seed_output(stdout: &str) -> Result<SeedSite, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sha1_hex_is_lowercase_hex() {
+        assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    }
 
     #[test]
     fn missing_docker_points_to_readme() {

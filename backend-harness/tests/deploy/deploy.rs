@@ -17,13 +17,11 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
 
 use harness::*;
-use sha1::{Digest, Sha1};
 use tempfile::TempDir;
 
 use crate::{assert_success, deploy, local_paths, remote_files, write_tree};
@@ -94,14 +92,8 @@ fn redeploy_syncs_changes() {
 
     let remote = remote_paths(&site.client());
     assert_eq!(remote, local_paths(r));
-    let expected = Sha1::digest(b"<p>a v2</p>")
-        .iter()
-        .fold(String::new(), |mut hex, b| {
-            write!(hex, "{b:02x}").unwrap();
-            hex
-        });
     let sha = remote_files(&site, |e| e.sha1_hash.clone());
-    assert_eq!(sha["a.html"], Some(expected));
+    assert_eq!(sha["a.html"], Some(sha1_hex(b"<p>a v2</p>")));
 }
 
 #[test]

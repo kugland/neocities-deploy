@@ -16,10 +16,6 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-use std::fmt::Write as _;
-
-use sha1::{Digest, Sha1};
-
 use harness::*;
 
 #[test]
@@ -46,12 +42,6 @@ fn entries_report_directories_sizes_and_sha1() {
     assert!(dir.is_directory);
     assert_eq!(dir.size, None);
     let file = find("d/x.txt");
-    let sha1 = Sha1::digest(content)
-        .iter()
-        .fold(String::new(), |mut hex, b| {
-            write!(hex, "{b:02x}").unwrap();
-            hex
-        });
     assert_eq!(file.size, Some(u64::try_from(content.len()).unwrap()));
-    assert_eq!(file.sha1_hash.as_deref(), Some(sha1.as_str()));
+    assert_eq!(file.sha1_hash.as_deref(), Some(sha1_hex(content).as_str()));
 }
