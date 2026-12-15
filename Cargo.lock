@@ -1302,6 +1302,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "neocities-deploy-live-tests"
+version = "0.0.0"
+dependencies = [
+ "neocities-client",
+ "serde",
+ "serde_json",
+ "sha1",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "normalize-line-endings"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -16,9 +16,7 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-use sha1::{Digest, Sha1};
-
-use crate::stack::*;
+use harness::*;
 
 #[test]
 fn fresh_site_lists_default_files() {
@@ -44,10 +42,6 @@ fn entries_report_directories_sizes_and_sha1() {
     assert!(dir.is_directory);
     assert_eq!(dir.size, None);
     let file = find("d/x.txt");
-    let sha1: String = Sha1::digest(content)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    assert_eq!(file.size, Some(11));
-    assert_eq!(file.sha1_hash.as_deref(), Some(sha1.as_str()));
+    assert_eq!(file.size, Some(u64::try_from(content.len()).unwrap()));
+    assert_eq!(file.sha1_hash.as_deref(), Some(sha1_hex(content).as_str()));
 }

@@ -19,9 +19,6 @@
 //! Client tests: `neocities-client` against the live API, one module per
 //! endpoint. See backend-harness/README.md.
 
-#[path = "../common/stack.rs"]
-mod stack;
-
 mod auth;
 mod delete;
 mod info;

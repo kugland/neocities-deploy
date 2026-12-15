@@ -137,8 +137,6 @@ jobs:
           components: rustfmt, clippy
       - name: Check formatation
         run: cargo fmt --all -- --check
-      - name: Check harness formatation
-        run: cargo fmt --manifest-path backend-harness/Cargo.toml --all -- --check
       - name: Check Cargo.lock is up to date
         run: cargo check --locked
       - name: Run clippy

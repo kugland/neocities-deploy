@@ -16,7 +16,7 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-use crate::stack::*;
+use harness::*;
 
 #[test]
 fn sitename_is_seed_username() {
