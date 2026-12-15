@@ -162,14 +162,21 @@ pub struct Client {
 #[allow(clippy::result_large_err)]
 impl Client {
     /// Return a new [`ClientBuilder`] struct.
+    #[must_use]
     pub fn builder() -> ClientBuilder {
         ClientBuilder::default()
     }
 
     /// Delete one or more files from the website.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
+    /// the API returns an error (or a 4xx/5xx status without a JSON body),
+    /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn delete(&self, paths: &[&str]) -> Result<()> {
         #[cfg(debug_assertions)]
-        log::trace!("Deleting files {:?}", paths);
+        log::trace!("Deleting files {paths:?}");
         let form = paths
             .iter()
             .map(|path| ("filenames[]", *path))
@@ -178,12 +185,18 @@ impl Client {
             .send_form(form)
             .map_err(Error::from)
             .and_then(|res| parse_response::<String>("message", res))
-            .inspect(|msg| log::trace!("{}", msg))
-            .inspect_err(|e| log::debug!("{}", e))
+            .inspect(|msg| log::trace!("{msg}"))
+            .inspect_err(|e| log::debug!("{e}"))
             .and(Ok(()))
     }
 
     /// Get the website info.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
+    /// the API returns an error (or a 4xx/5xx status without a JSON body),
+    /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn info(&self) -> Result<Info> {
         #[cfg(debug_assertions)]
         log::trace!("Getting website info");
@@ -191,11 +204,17 @@ impl Client {
             .call()
             .map_err(Error::from)
             .and_then(|res| parse_response::<Info>("info", res))
-            .inspect(|info| log::trace!("{:?}", info))
-            .inspect_err(|e| log::debug!("{}", e))
+            .inspect(|info| log::trace!("{info:?}"))
+            .inspect_err(|e| log::debug!("{e}"))
     }
 
     /// Get an API key for the website.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
+    /// the API returns an error (or a 4xx/5xx status without a JSON body),
+    /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn key(&self) -> Result<String> {
         #[cfg(debug_assertions)]
         log::trace!("Getting API key");
@@ -204,10 +223,16 @@ impl Client {
             .map_err(Error::from)
             .and_then(|res| parse_response::<String>("api_key", res))
             .inspect(|_| log::trace!("Got an API key: <redacted>"))
-            .inspect_err(|e| log::debug!("{}", e))
+            .inspect_err(|e| log::debug!("{e}"))
     }
 
     /// List the files on the website.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
+    /// the API returns an error (or a 4xx/5xx status without a JSON body),
+    /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn list(&self) -> Result<Vec<ListEntry>> {
         #[cfg(debug_assertions)]
         log::trace!("Listing files");
@@ -215,8 +240,8 @@ impl Client {
             .call()
             .map_err(Error::from)
             .and_then(|res| parse_response::<Vec<ListEntry>>("files", res))
-            .inspect(|list| log::trace!("{:?}", list))
-            .inspect_err(|e| log::debug!("{}", e))
+            .inspect(|list| log::trace!("{list:?}"))
+            .inspect_err(|e| log::debug!("{e}"))
     }
 
     /// Upload one or more files to the website.
@@ -235,6 +260,15 @@ impl Client {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
+    /// the API returns an error (or a 4xx/5xx status without a JSON body),
+    /// and [`Error::Json`] if a successful response can't be parsed.
+    ///
+    /// Returns [`Error::Api`] with [`ErrorKind::InvalidFilename`], without
+    /// sending any request, if a path is not a valid upload path.
     pub fn upload(&self, files: &[(&str, &[u8])]) -> Result<()> {
         #[cfg(debug_assertions)]
         log::trace!(
@@ -253,8 +287,8 @@ impl Client {
             .send(&post_body[..])
             .map_err(Error::from)
             .and_then(|res| parse_response::<String>("message", res))
-            .inspect(|list| log::trace!("{:?}", list))
-            .inspect_err(|e| log::debug!("{}", e))
+            .inspect(|list| log::trace!("{list:?}"))
+            .inspect_err(|e| log::debug!("{e}"))
             .and(Ok(()))
     }
 
@@ -282,6 +316,7 @@ impl Client {
         note = "the server decides which files a site can host; upload the file and check \
                 for `ErrorKind::InvalidFileType` instead"
     )]
+    #[must_use]
     pub fn has_allowed_extension(free_account: bool, path: &str) -> bool {
         if !free_account {
             return true;
@@ -461,8 +496,8 @@ mod tests {
                     "result": "success",
                     "info": {
                         "sitename": "youpi",
-                        "views": 235684,
-                        "hits": 1487423,
+                        "views": 235_684,
+                        "hits": 1_487_423,
                         "created_at": "Sat, 29 Jun 2013 10:11:38 -0000",
                         "last_updated": "Fri, 01 Dec 2017 18:47:51 -0000",
                         "domain": null,
@@ -481,8 +516,8 @@ mod tests {
         let info = client.info().unwrap();
         mock.assert();
         assert_eq!(info.sitename, "youpi");
-        assert_eq!(info.views, 235684);
-        assert_eq!(info.hits, 1487423);
+        assert_eq!(info.views, 235_684);
+        assert_eq!(info.hits, 1_487_423);
         assert_eq!(info.created_at, "Sat, 29 Jun 2013 10:11:38 -0000");
         assert_eq!(
             info.last_updated.unwrap(),
@@ -929,7 +964,7 @@ mod tests {
         let err = client.list().unwrap_err();
         mock.assert();
         let Error::Api { kind, message } = err else {
-            panic!("expected Error::Api, got {:?}", err);
+            panic!("expected Error::Api, got {err:?}");
         };
         assert_eq!(kind, ErrorKind::Status);
         assert!(message.starts_with("503 "));
