@@ -2,3 +2,5 @@
 /aur/*/*
 !/aur/*/PKGBUILD
 !/aur/*/.SRCINFO
+# Left over in checkouts from before the harness joined the workspace.
+/backend-harness/target
