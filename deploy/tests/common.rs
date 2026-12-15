@@ -19,7 +19,7 @@
 #![allow(dead_code)]
 
 use assert_cmd::Command;
-use std::{io::Write, path::Path};
+use std::{fmt::Write as _, io::Write, path::Path};
 use tempfile::NamedTempFile;
 
 /// Command running the `neocities-deploy` binary with a controlled
@@ -32,6 +32,10 @@ use tempfile::NamedTempFile;
 /// Uses `Command::cargo_bin`, not the `cargo_bin_cmd!` macro: only the former
 /// runs the binary through `CARGO_TARGET_<TRIPLE>_RUNNER`, which `cross`
 /// relies on (QEMU) to execute cross-compiled binaries in CI.
+///
+/// # Panics
+///
+/// Panics if the `neocities-deploy` binary can't be found.
 #[must_use]
 pub fn command() -> Command {
     let mut cmd = Command::cargo_bin("neocities-deploy").unwrap();
@@ -48,14 +52,20 @@ pub fn config_file(auth: &str, path: impl AsRef<Path>) -> NamedTempFile {
 /// Build a config file with one or more sites.
 ///
 /// Each entry is `(name, auth, path)`. Order is preserved.
+///
+/// # Panics
+///
+/// Panics if a path isn't valid UTF-8 or the file can't be written.
 #[must_use]
 pub fn config_file_multi(sites: &[(&str, &str, &Path)]) -> NamedTempFile {
     let mut text = String::new();
     for (name, auth, path) in sites {
         let path_str = path.to_str().unwrap().replace('\\', "/");
-        text.push_str(&format!(
+        write!(
+            text,
             "[site.\"{name}\"]\nauth = \"{auth}\"\npath = \"{path_str}\"\n\n"
-        ));
+        )
+        .unwrap();
     }
     let mut file = NamedTempFile::new().unwrap();
     file.write_all(text.as_bytes()).unwrap();

@@ -627,6 +627,6 @@ mod tests {
             quiet: None,
             command: Command::List,
         };
-        assert!(params.sites().unwrap().is_empty());
+        assert_eq!(params.sites().unwrap(), Vec::<(String, Site)>::new());
     }
 }

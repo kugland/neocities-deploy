@@ -376,7 +376,7 @@ mod tests {
     #[test]
     fn remote_tree_empty() {
         let tree = remote_tree(&[]).unwrap();
-        assert!(tree.is_empty());
+        assert_eq!(tree, Vec::<Entry>::new());
     }
 
     #[test]
