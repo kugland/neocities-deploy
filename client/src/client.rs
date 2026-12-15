@@ -496,8 +496,8 @@ mod tests {
                     "result": "success",
                     "info": {
                         "sitename": "youpi",
-                        "views": 235684,
-                        "hits": 1487423,
+                        "views": 235_684,
+                        "hits": 1_487_423,
                         "created_at": "Sat, 29 Jun 2013 10:11:38 -0000",
                         "last_updated": "Fri, 01 Dec 2017 18:47:51 -0000",
                         "domain": null,
@@ -516,8 +516,8 @@ mod tests {
         let info = client.info().unwrap();
         mock.assert();
         assert_eq!(info.sitename, "youpi");
-        assert_eq!(info.views, 235684);
-        assert_eq!(info.hits, 1487423);
+        assert_eq!(info.views, 235_684);
+        assert_eq!(info.hits, 1_487_423);
         assert_eq!(info.created_at, "Sat, 29 Jun 2013 10:11:38 -0000");
         assert_eq!(
             info.last_updated.unwrap(),
