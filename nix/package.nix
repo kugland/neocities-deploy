@@ -11,7 +11,8 @@ rustPlatform.buildRustPackage {
   inherit ((builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package) version;
   cargoLock.lockFile = ../Cargo.lock;
   # Only what the build reads, so commits that touch docs, CI or packaging
-  # keep the same store path (and stay cached on Cachix).
+  # keep the same store path (and stay cached on Cachix). Cargo reads every
+  # workspace member's manifest, hence the harness's; its code isn't built.
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -20,6 +21,7 @@ rustPlatform.buildRustPackage {
       ../Cargo.lock
       ../client
       ../deploy
+      ../backend-harness/Cargo.toml
     ];
   };
   # ureq's rustls uses aws-lc-rs; nixpkgs builds aws-lc-sys against a system

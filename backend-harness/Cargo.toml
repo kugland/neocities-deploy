@@ -2,14 +2,11 @@
 name = "neocities-deploy-live-tests"
 description = "Live-backend tests for neocities-deploy, run against a containerized Neocities"
 version = "0.0.0"
-edition = "2024"
-license = "GPL-3.0-or-later"
-rust-version = "1.89"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
 publish = false
 autotests = false
-
-# Test-only crate, deliberately outside the product workspace (own MSRV and lockfile).
-[workspace]
 
 [lib]
 name = "harness"
@@ -25,10 +22,10 @@ path = "tests/deploy/main.rs"
 
 [dependencies]
 neocities-client = { path = "../client" }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-sha1 = "0.11"
-tempfile = "3.10"
-toml = "1.0"
+sha1.workspace = true
+tempfile.workspace = true
+toml.workspace = true

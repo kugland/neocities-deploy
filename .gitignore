@@ -2,4 +2,3 @@
 /aur/*/*
 !/aur/*/PKGBUILD
 !/aur/*/.SRCINFO
-/backend-harness/target
