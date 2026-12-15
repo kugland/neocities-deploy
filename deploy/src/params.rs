@@ -19,7 +19,7 @@
 //! The params module unifies command-line arguments and configuration file
 //! handling.
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use clap::{ArgAction::Count, Parser};
 use directories::ProjectDirs;
 use indexmap::IndexMap;
@@ -28,7 +28,7 @@ use neocities_client::{
     ureq::{Agent, Proxy},
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{fs, io, path::PathBuf};
 use url::{Host, Url};
 
 #[derive(Debug, Parser)]
@@ -105,7 +105,7 @@ impl Params {
     /// Get the sites to work with, as specified in the command line or all
     /// the available sites if none is specified.
     pub fn sites(&self) -> Result<Vec<(String, Site)>> {
-        let config = self.config().unwrap_or_default();
+        let config = Config::load_or_default(self.config_file())?;
 
         let names: Vec<_> = if self.sites.is_empty() {
             config.sites.keys().collect()
@@ -131,7 +131,7 @@ impl Params {
 /// Main struct for the configuration file.
 pub struct Config {
     /// The configured sites.
-    #[serde(rename = "site")]
+    #[serde(rename = "site", default)]
     pub sites: IndexMap<String, Site>,
 }
 
@@ -158,10 +158,25 @@ impl Config {
     pub fn load(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
         log::trace!("Loading configuration from {}", path.display());
-        let contents = fs::read_to_string(&path)?;
-        let config = toml::from_str(&contents)?;
+        let contents = fs::read_to_string(&path)
+            .with_context(|| format!("Failed to read {}", path.display()))?;
+        let config = toml::from_str(&contents)
+            .with_context(|| format!("Failed to parse {}", path.display()))?;
         log::trace!("{config:#?}");
         Ok(config)
+    }
+
+    /// Load the configuration from a file, or return an empty one if the
+    /// file does not exist.
+    ///
+    /// Any other error is returned: a file that can't be read or parsed
+    /// must not pass for an empty configuration.
+    pub fn load_or_default(path: impl Into<PathBuf>) -> Result<Self> {
+        let path = path.into();
+        match fs::metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            _ => Self::load(path),
+        }
     }
 
     /// Save the configuration to a file.
@@ -568,5 +583,26 @@ mod tests {
             command: Command::List,
         };
         assert_eq!(params.sites().unwrap(), Vec::<(String, Site)>::new());
+    }
+
+    #[test]
+    fn sites_malformed_config_errors() {
+        // Treating it as empty would make `deploy` report "No sites to
+        // deploy" and exit successfully.
+        let f = write_config("[site.\"lorem.com\"\nauth = \"k\"\n");
+        let params = Params {
+            config: Some(f.path().to_path_buf()),
+            sites: vec![],
+            ignore_errors: false,
+            api_url: None,
+            verbose: None,
+            quiet: None,
+            command: Command::Deploy,
+        };
+        let err = params.sites().unwrap_err();
+        assert!(
+            format!("{err:#}").contains(&f.path().display().to_string()),
+            "{err:#}"
+        );
     }
 }

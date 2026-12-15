@@ -105,7 +105,7 @@ fn other_options(name: &str, site: Site) -> Result<(String, Site)> {
 /// * If the configuration file does not exist, it will be created.
 fn save_site(config_file: impl Into<PathBuf>, name: String, site: Site) -> Result<()> {
     let config_file = config_file.into();
-    let mut config = Config::load(&config_file).unwrap_or_default();
+    let mut config = Config::load_or_default(&config_file)?;
     if config.has_site(&name) {
         let replace = inquire::Confirm::new("Site already exists. Replace it?")
             .with_default(false)
@@ -225,5 +225,35 @@ mod tests {
         let f = tmp.path().join("a_file");
         fs::write(&f, b"hi").unwrap();
         assert!(!is_valid(&path_validator(f.to_str().unwrap())));
+    }
+
+    fn site() -> Site {
+        Site {
+            auth: Auth::from("apikey"),
+            free_account: None,
+            path: "/path/to/site".to_owned(),
+            proxy: None,
+        }
+    }
+
+    #[test]
+    fn save_site_keeps_a_malformed_config_file() {
+        // Overwriting it would lose every site it holds.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        let text = "[site.\"lorem.com\"]\nauth = \"k\"\npath = \"/x\"\n[site.\"ipsum.com\"\n";
+        fs::write(&path, text).unwrap();
+
+        assert!(save_site(&path, "new.com".to_owned(), site()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn save_site_creates_a_missing_config_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+
+        save_site(&path, "new.com".to_owned(), site()).unwrap();
+        assert_eq!(Config::load(&path).unwrap().sites["new.com"], site());
     }
 }
