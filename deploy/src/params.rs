@@ -86,7 +86,7 @@ impl Params {
     /// Get the verbosity level for this program.
     #[allow(dead_code)]
     pub fn verbosity(&self) -> log::LevelFilter {
-        use log::LevelFilter::*;
+        use log::LevelFilter::{Debug, Error, Info, Off, Trace, Warn};
         let numeric_level = 3_u8
             .saturating_add(self.verbose.unwrap_or(0))
             .saturating_sub(self.quiet.unwrap_or(0));
@@ -117,7 +117,7 @@ impl Params {
                 let site = config
                     .sites
                     .get(name)
-                    .ok_or_else(|| anyhow!("Site not found: {}", name))?;
+                    .ok_or_else(|| anyhow!("Site not found: {name}"))?;
                 Ok((name.to_owned(), site.to_owned()))
             })
             .collect::<Result<Vec<_>>>()
@@ -155,10 +155,10 @@ impl Config {
     /// Load the configuration from a file.
     pub fn load(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
-        log::trace!("Loading configuration from {:?}", path);
+        log::trace!("Loading configuration from {path:?}");
         let contents = fs::read_to_string(&path)?;
         let config = toml::from_str(&contents)?;
-        log::trace!("{:#?}", config);
+        log::trace!("{config:#?}");
         Ok(config)
     }
 
@@ -168,16 +168,16 @@ impl Config {
     /// directories do not exist, they will be created as well.
     pub fn save(&self, path: impl Into<PathBuf>) -> Result<()> {
         let path = path.into();
-        log::debug!("Saving configuration to {:?}", path);
-        log::trace!("{:#?}", self);
+        log::debug!("Saving configuration to {path:?}");
+        log::trace!("{self:#?}");
         if let Some(parent) = path.parent()
             && !parent.exists()
         {
-            log::debug!("Creating parent directories for {:?}", path);
+            log::debug!("Creating parent directories for {path:?}");
             fs::create_dir_all(parent)?;
         }
         fs::write(&path, toml::to_string_pretty(self)?)?;
-        log::info!("Configuration saved to {:?}", path);
+        log::info!("Configuration saved to {path:?}");
         Ok(())
     }
 

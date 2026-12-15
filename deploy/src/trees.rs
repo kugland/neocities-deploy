@@ -75,15 +75,17 @@ impl Entry {
             .to_str()
             .ok_or(anyhow!("Non-UTF-8 path: {:?}", entry.path()))?
             .to_owned();
-        let path = if MAIN_SEPARATOR != '/' {
+        let path = if MAIN_SEPARATOR == '/' {
+            path
+        } else {
             // Replace Windows path separators with Unix ones.
             path.replace(MAIN_SEPARATOR, "/")
-        } else {
-            path
         };
         let local_path = Some(local_path.canonicalize()?);
         let metadata = entry.metadata()?;
-        let info = if !metadata.is_dir() {
+        let info = if metadata.is_dir() {
+            None
+        } else {
             let size = metadata.len();
             let sha1_sum = {
                 let contents = fs::read(entry.path())?;
@@ -93,13 +95,11 @@ impl Entry {
                     .collect::<String>()
             };
             Some(FileInfo { size, sha1_sum })
-        } else {
-            None
         };
         Ok(Self {
             path,
-            local_path,
             info,
+            local_path,
         })
     }
 }

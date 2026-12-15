@@ -34,19 +34,16 @@ pub fn key(params: &Params) -> Result<()> {
 
     let mut config = params.config()?;
     for (name, site) in sites {
-        println!("Getting API key for site {}", name);
+        println!("Getting API key for site {name}");
         let client = site.build_client(params.api_url.as_deref())?;
         let key = match client.key() {
-            Ok(key) => Ok(key),
-            Err(e) => {
-                if !params.ignore_errors {
-                    Err(e)
-                } else {
-                    log::error!("{}", e);
-                    continue;
-                }
+            Ok(key) => key,
+            Err(e) if params.ignore_errors => {
+                log::error!("{e}");
+                continue;
             }
-        }?;
+            Err(e) => return Err(e.into()),
+        };
         config.sites.get_mut(&name).unwrap().auth = Auth::ApiKey(key);
     }
     config.save(params.config_file())?;

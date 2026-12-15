@@ -23,7 +23,10 @@ use crate::{
 };
 use anyhow::Result;
 use bytesize::ByteSize;
-use itertools::{EitherOrBoth::*, Itertools};
+use itertools::{
+    EitherOrBoth::{Both, Left, Right},
+    Itertools,
+};
 use neocities_client::{Client, ErrorKind, MAX_UPLOAD_SIZE};
 use parse_display::Display;
 use std::fs;
@@ -38,7 +41,7 @@ pub fn deploy(params: &Params) -> Result<()> {
     for (name, site) in sites {
         deploy_site(params, &name, &site).or_else(|e| {
             if params.ignore_errors {
-                log::error!("{}", e);
+                log::error!("{e}");
                 Ok(())
             } else {
                 Err(e)
@@ -58,12 +61,11 @@ pub fn deploy(params: &Params) -> Result<()> {
 /// untouched, except for a remote directory at the same path, which is
 /// deleted before the upload is tried.
 fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
-    log::info!("Deploying site: {}", name);
+    log::info!("Deploying site: {name}");
     if site.free_account.is_some() {
         log::warn!(
-            "Site {}: `free_account` is deprecated and ignored; files the server rejects are \
-             now reported as warnings. You can remove it from the configuration file.",
-            name
+            "Site {name}: `free_account` is deprecated and ignored; files the server rejects are \
+             now reported as warnings. You can remove it from the configuration file."
         );
     }
     let client = site.build_client(params.api_url.as_deref())?;
@@ -109,13 +111,13 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
                     );
                     skipped.file_type += 1;
                 }
-                None if params.ignore_errors => log::error!("{}", e),
+                None if params.ignore_errors => log::error!("{e}"),
                 None => return Err(e),
             },
         }
     }
     if let Some(summary) = skipped.summary() {
-        log::warn!("Site {}: not uploaded: {}", name, summary);
+        log::warn!("Site {name}: not uploaded: {summary}");
     }
     Ok(())
 }
@@ -205,7 +207,7 @@ impl Action {
 
     /// Apply the action to the client.
     fn apply(&self, client: &Client) -> Result<()> {
-        log::info!("Action: {}", self);
+        log::info!("Action: {self}");
         match self {
             Action::Upload(entry) => {
                 let local_path = entry.local_path.as_ref().expect("local_path not set");
@@ -226,7 +228,7 @@ impl Action {
     /// Both `local_tree` and `remote_tree` return sorted trees, so this
     /// should be a safe assumption.
     fn make_strategy(local: Vec<Entry>, remote: Vec<Entry>) -> Vec<Action> {
-        use Action::*;
+        use Action::{DeleteRemote, Upload};
 
         local
             .into_iter()
@@ -261,7 +263,7 @@ impl Action {
                     (Some(DeleteRemote(last)), DeleteRemote(cur))
                         if cur.path.starts_with(&format!("{}/", last.path)) => {}
                     _ => acc.push(action),
-                };
+                }
                 acc
             })
     }

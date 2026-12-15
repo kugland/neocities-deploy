@@ -164,12 +164,12 @@ fn proxy_validator(s: &str) -> Validation {
 
 /// Validate the path to the local directory.
 fn path_validator(s: &str) -> Validation {
-    if !Path::new(s).is_dir() {
+    if Path::new(s).is_dir() {
+        Validation::Valid
+    } else {
         Validation::Invalid(ErrorMessage::Custom(
             "Path does not exist or is not a directory".to_owned(),
         ))
-    } else {
-        Validation::Valid
     }
 }
 

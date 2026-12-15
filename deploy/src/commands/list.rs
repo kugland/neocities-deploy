@@ -23,11 +23,11 @@ use bytesize::ByteSize;
 /// List files on the site(s).
 pub fn list(params: &Params) -> Result<()> {
     for (name, site) in params.sites()? {
-        println!("Listing site {}", name);
+        println!("Listing site {name}");
         let client = site.build_client(params.api_url.as_deref())?;
         let list = client.list().or_else(|e| {
             if params.ignore_errors {
-                log::error!("{}", e);
+                log::error!("{e}");
                 Ok(vec![])
             } else {
                 Err(e)
@@ -38,9 +38,9 @@ pub fn list(params: &Params) -> Result<()> {
             let (size, path) = if let Some(info) = entry.info {
                 (format!("{}", ByteSize(info.size)), entry.path)
             } else {
-                ("".to_owned(), format!("{}/", entry.path))
+                (String::new(), format!("{}/", entry.path))
             };
-            println!("{:>10}  {}", size, path);
+            println!("{size:>10}  {path}");
         }
     }
     Ok(())
