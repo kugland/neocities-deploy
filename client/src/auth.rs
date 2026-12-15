@@ -43,6 +43,7 @@ pub enum Auth {
 impl Auth {
     /// Generate the Authorization HTTP header value for this authentication
     /// method.
+    #[must_use]
     pub fn header(&self) -> String {
         match self {
             Auth::Credentials(user, pass) => {

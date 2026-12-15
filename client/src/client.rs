@@ -162,6 +162,7 @@ pub struct Client {
 #[allow(clippy::result_large_err)]
 impl Client {
     /// Return a new [`ClientBuilder`] struct.
+    #[must_use]
     pub fn builder() -> ClientBuilder {
         ClientBuilder::default()
     }
@@ -315,6 +316,7 @@ impl Client {
         note = "the server decides which files a site can host; upload the file and check \
                 for `ErrorKind::InvalidFileType` instead"
     )]
+    #[must_use]
     pub fn has_allowed_extension(free_account: bool, path: &str) -> bool {
         if !free_account {
             return true;
