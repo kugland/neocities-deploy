@@ -21,6 +21,7 @@ use itertools::Itertools;
 use neocities_client::response::ListEntry;
 use sha1::{Digest, Sha1};
 use std::ffi::OsStr;
+use std::fmt::Write;
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
@@ -69,6 +70,9 @@ impl Entry {
     /// Create a new `Entry` from the local file system.
     fn local(root: &Path, entry: &ignore::DirEntry) -> Result<Self> {
         let local_path = entry.path();
+        // `{:?}` shows the bytes that aren't UTF-8; `display()` would hide
+        // them.
+        #[allow(clippy::unnecessary_debug_formatting)]
         let path = local_path
             .strip_prefix(root)
             .unwrap_or_else(|_| entry.path())
@@ -91,8 +95,10 @@ impl Entry {
                 let contents = fs::read(entry.path())?;
                 Sha1::digest(contents)
                     .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>()
+                    .fold(String::new(), |mut hex, b| {
+                        let _ = write!(hex, "{b:02x}");
+                        hex
+                    })
             };
             Some(FileInfo { size, sha1_sum })
         };

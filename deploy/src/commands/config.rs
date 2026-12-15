@@ -29,7 +29,7 @@ pub fn config(params: &Params) -> Result<()> {
     eprintln!("Configuring sites interactively.");
 
     let (name, site) = login(params.api_url.as_deref())?;
-    let (name, site) = other_options(name, site)?;
+    let (name, site) = other_options(&name, site)?;
 
     save_site(params.config_file(), name, site)?;
 
@@ -73,11 +73,11 @@ fn login(api_url: Option<&str>) -> Result<(String, Site)> {
 }
 
 /// Prompt the user for the other configuration options.
-fn other_options(name: String, site: Site) -> Result<(String, Site)> {
+fn other_options(name: &str, site: Site) -> Result<(String, Site)> {
     let mut site = site;
 
     let name = inquire::Text::new("Name:")
-        .with_initial_value(&name)
+        .with_initial_value(name)
         .with_help_message("Name of the site")
         .with_validator(|s: &str| Ok(non_empty_validator(s)))
         .prompt()?;
@@ -105,7 +105,7 @@ fn other_options(name: String, site: Site) -> Result<(String, Site)> {
 /// * If the configuration file does not exist, it will be created.
 fn save_site(config_file: impl Into<PathBuf>, name: String, site: Site) -> Result<()> {
     let config_file = config_file.into();
-    let mut config = Config::load(&config_file).unwrap_or_else(|_| Default::default());
+    let mut config = Config::load(&config_file).unwrap_or_default();
     if config.has_site(&name) {
         let replace = inquire::Confirm::new("Site already exists. Replace it?")
             .with_default(false)
@@ -130,7 +130,7 @@ fn build_site(
         auth: Auth::Credentials(username, password),
         path: "/".to_owned(),
         free_account: None,
-        proxy: proxy.clone(),
+        proxy,
     };
     let client = site.build_client(api_url)?;
     site.auth = Auth::ApiKey(client.key()?);

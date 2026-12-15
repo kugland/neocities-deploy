@@ -44,6 +44,8 @@ pub struct Params {
     #[clap(short, long, global = true)]
     pub ignore_errors: bool,
     /// Neocities API base URL. [default: https://neocities.org/api]
+    // This doc comment is the `--help` text, so it can't use Markdown.
+    #[allow(clippy::doc_markdown)]
     #[clap(long, global = true, value_name = "URL", value_parser = parse_api_url)]
     pub api_url: Option<String>,
     /// More verbosity.
@@ -155,7 +157,7 @@ impl Config {
     /// Load the configuration from a file.
     pub fn load(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
-        log::trace!("Loading configuration from {path:?}");
+        log::trace!("Loading configuration from {}", path.display());
         let contents = fs::read_to_string(&path)?;
         let config = toml::from_str(&contents)?;
         log::trace!("{config:#?}");
@@ -168,16 +170,16 @@ impl Config {
     /// directories do not exist, they will be created as well.
     pub fn save(&self, path: impl Into<PathBuf>) -> Result<()> {
         let path = path.into();
-        log::debug!("Saving configuration to {path:?}");
+        log::debug!("Saving configuration to {}", path.display());
         log::trace!("{self:#?}");
         if let Some(parent) = path.parent()
             && !parent.exists()
         {
-            log::debug!("Creating parent directories for {path:?}");
+            log::debug!("Creating parent directories for {}", path.display());
             fs::create_dir_all(parent)?;
         }
         fs::write(&path, toml::to_string_pretty(self)?)?;
-        log::info!("Configuration saved to {path:?}");
+        log::info!("Configuration saved to {}", path.display());
         Ok(())
     }
 
