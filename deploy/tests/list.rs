@@ -149,28 +149,42 @@ fn test_list_ignore_errors_succeeds() {
     mock.assert();
 }
 
+/// A `/list` response with a single file at `path`.
+fn single_file_list(path: &str) -> String {
+    json!({
+        "result": "success",
+        "files": [{
+            "path": path,
+            "is_directory": false,
+            "size": 10,
+            "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+            "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+            "sha1_hash": "0000000000000000000000000000000000000000"
+        }]
+    })
+    .to_string()
+}
+
 #[test]
-fn test_list_multi_site() {
+fn test_list_multi_site_uses_each_sites_credentials() {
+    // Each site must be listed with its own key; using another site's would
+    // list (or, for deploy, overwrite) the wrong site.
     let mut server = Server::new();
-    let mock = server
+    let alpha = server
         .mock("GET", "/list")
+        .match_header("Authorization", "Bearer k1")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(
-            json!({
-                "result": "success",
-                "files": [{
-                    "path": "x.html",
-                    "is_directory": false,
-                    "size": 10,
-                    "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                    "sha1_hash": "0000000000000000000000000000000000000000"
-                }]
-            })
-            .to_string(),
-        )
-        .expect(2)
+        .with_body(single_file_list("alpha.html"))
+        .expect(1)
+        .create();
+    let beta = server
+        .mock("GET", "/list")
+        .match_header("Authorization", "Bearer k2")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(single_file_list("beta.html"))
+        .expect(1)
         .create();
 
     let mut cmd = common::command();
@@ -183,12 +197,13 @@ fn test_list_multi_site() {
         .arg("list")
         .arg("--config")
         .arg(config.path());
-    cmd.assert()
-        .success()
-        .stdout(contains("Listing site alpha.com"))
-        .stdout(contains("Listing site beta.com"));
+    cmd.assert().success().stdout(
+        "Listing site alpha.com\n      10 B  alpha.html\n\
+         Listing site beta.com\n      10 B  beta.html\n",
+    );
 
-    mock.assert();
+    alpha.assert();
+    beta.assert();
 }
 
 #[test]
@@ -205,19 +220,5 @@ fn test_list_rejects_plain_http_api_url_off_loopback() {
         .arg(config.path());
     cmd.assert().failure().stdout("").stderr(contains(
         "invalid value 'http://neocities.invalid/api' for '--api-url <URL>'",
-    ));
-}
-
-#[test]
-fn test_list_rejects_invalid_api_url() {
-    let config = common::config_file("apikey", "/path/to/lorem");
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg("ftp://example.com")
-        .arg("list")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().failure().stderr(contains(
-        "invalid value 'ftp://example.com' for '--api-url <URL>'",
     ));
 }

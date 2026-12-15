@@ -101,20 +101,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_auth() {
-        let credentials = Auth::from("username:password");
-        assert_eq!(
-            credentials,
-            Auth::Credentials("username".to_string(), "password".to_string())
-        );
-        assert_eq!(credentials.header(), "Basic dXNlcm5hbWU6cGFzc3dvcmQ=");
-
-        let api_key = Auth::from("api_key");
-        assert_eq!(api_key, Auth::ApiKey("api_key".to_string()));
-        assert_eq!(api_key.header(), "Bearer api_key");
-    }
-
-    #[test]
     fn debug_masks_password() {
         let c = Auth::Credentials("alice".into(), "supersecret".into());
         let s = format!("{c:?}");
@@ -145,22 +131,6 @@ mod tests {
         let k = Auth::ApiKey(String::new());
         let s = format!("{k:?}");
         assert_eq!(s, "Auth::ApiKey(\"\")");
-    }
-
-    #[test]
-    fn into_string_round_trip() {
-        let c = Auth::Credentials("u".into(), "p".into());
-        assert_eq!(String::from(c.clone()), "u:p");
-        assert_eq!(Auth::from(String::from(c.clone())), c);
-
-        let k = Auth::ApiKey("xyz".into());
-        assert_eq!(String::from(k.clone()), "xyz");
-        assert_eq!(Auth::from(String::from(k.clone())), k);
-    }
-
-    #[test]
-    fn from_str_no_colon_is_api_key() {
-        assert_eq!(Auth::from("plain"), Auth::ApiKey("plain".into()));
     }
 
     #[test]

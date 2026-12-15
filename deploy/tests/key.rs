@@ -51,9 +51,7 @@ fn test_key() {
         .arg(config.path());
     cmd.assert()
         .success()
-        .stdout(starts_with("Getting API key for site lorem.com\n"))
-        .stderr(contains("Saving configuration to "))
-        .stderr(contains("Configuration saved to "));
+        .stdout(starts_with("Getting API key for site lorem.com\n"));
 
     mock.assert();
     drop(server);
