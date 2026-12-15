@@ -310,7 +310,10 @@ mod tests {
 
     #[test]
     fn last_lines_keeps_the_tail_of_long_output() {
-        let long: String = (0..100).map(|i| format!("line {i}\n")).collect();
+        let long = (0..100).fold(String::new(), |mut s, i| {
+            writeln!(s, "line {i}").unwrap();
+            s
+        });
         let tail = last_lines(&long, 40);
         assert!(
             tail.starts_with("[60 earlier lines cut]\nline 60\n"),
