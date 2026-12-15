@@ -28,7 +28,7 @@
         {
           help = "Run the live-backend tests (needs Docker; see backend-harness/README.md)";
           name = "live-test";
-          command = "\"$PRJ_ROOT/backend-harness/sync-lock.sh\" && cargo test --locked --manifest-path \"$PRJ_ROOT/backend-harness/Cargo.toml\" \"$@\"";
+          command = "cargo test --locked -p neocities-deploy-live-tests \"$@\"";
         }
         {
           help = "Remove the live-backend stack and its data (see backend-harness/README.md)";

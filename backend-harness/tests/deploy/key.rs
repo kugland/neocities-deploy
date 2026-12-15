@@ -18,11 +18,11 @@
 
 use std::fs;
 
+use harness::*;
 use tempfile::TempDir;
 
 use crate::assert_success;
 use crate::cli::{cli, write_config};
-use crate::stack::*;
 
 #[test]
 fn key_swaps_password_for_api_key() {
@@ -33,11 +33,13 @@ fn key_swaps_password_for_api_key() {
 
     assert_success(&cli(&config).arg("key").output().unwrap());
     let saved = fs::read_to_string(&config).unwrap();
-    assert!(
-        saved.contains(&format!("auth = \"{}\"", site.api_key)),
+    assert!(!saved.contains(&site.password), "{saved}");
+    let parsed: toml::Table = toml::from_str(&saved).unwrap();
+    assert_eq!(
+        parsed["site"][&site.username]["auth"].as_str(),
+        Some(site.api_key.as_str()),
         "{saved}"
     );
-    assert!(!saved.contains(&site.password), "{saved}");
 
     let list = cli(&config).arg("list").output().unwrap();
     assert_success(&list);

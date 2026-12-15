@@ -12,15 +12,16 @@ Layout:
 
 - `compose.yml`, `Dockerfile` and `config.yml.ci`: Docker configuration.
 - `seed.rb`: creates a site using upstream's own `Site` model.
-- `tests/`: a standalone test crate with its own `Cargo.lock` and MSRV
-  (1.89), separate from the product workspace. It has two test binaries:
+- `src/` and `tests/`: the test crate `neocities-deploy-live-tests`. It is a
+  member of the root workspace, sharing its `Cargo.lock` and MSRV, but not
+  one of its default members, so a plain `cargo test` at the root leaves it
+  out. It has two test binaries:
   - `tests/client/`: `neocities-client` against the API, one file per
     endpoint.
   - `tests/deploy/`: the built `neocities-deploy` CLI end to end.
 
-  Both include `tests/common/stack.rs`, which boots the stack and seeds sites.
-- `sync-lock.sh`: synchronises the harness's `Cargo.lock` with the workspace
-  lockfile (see [Running](#running)).
+  Both link the crate's library, `harness` (`src/lib.rs`), which starts the
+  stack with `docker compose` and seeds sites.
 
 ## Prerequisites
 
@@ -33,15 +34,8 @@ You need a running Docker daemon and the `docker compose` CLI on the host.
 
 Podman is untested and unsupported.
 
-The test harness connects to the daemon through testcontainers, which ignores
-Docker contexts. It automatically detects the standard Docker socket paths,
-including those used by Docker Desktop and rootless Docker. With colima,
-OrbStack or any other context-based setup, set `DOCKER_HOST` to the active
-context first:
-
-```sh
-export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
-```
+The harness runs the `docker` CLI, so it uses your active Docker context, as
+`docker` does in your shell.
 
 If Docker is unavailable, the tests fail with a message referring to this
 document. They are never skipped.
@@ -57,24 +51,11 @@ live-test
 Without the devshell:
 
 ```sh
-backend-harness/sync-lock.sh &&
-  cargo test --locked --manifest-path backend-harness/Cargo.toml
+cargo test --locked -p neocities-deploy-live-tests
 ```
 
-`sync-lock.sh` runs first, both in `live-test` and in CI. It does two things:
-
-- It updates the lockfile to account for changes to the product workspace
-  that would otherwise cause `--locked` to fail, such as a version bump or a
-  dependency added to or removed from the client.
-- It pins every crate the client uses at runtime to the version in the
-  product's `Cargo.lock`, so the tests use the same dependency versions as the
-  released client. Crates used only by the harness keep their locked versions.
-  Some dependencies cannot be pinned because the harness requires newer
-  versions; the script lists those.
-
-Running `live-test` may leave `backend-harness/Cargo.lock` modified. You can
-commit it along with the change that caused it, or leave it as is, since CI
-runs the same sync.
+`cargo test --workspace` includes these tests too, so without Docker it
+fails.
 
 Pass `--test client` or `--test deploy` to run one binary, and a test name
 filter to run a subset, e.g. `live-test --test deploy deploy_mirrors_tree`.
@@ -172,5 +153,5 @@ mock tests for everything else.
 - Per-endpoint client checks go in `tests/client/<endpoint>.rs`.
 - End-to-end CLI runs go in `tests/deploy/`.
 
-Seed a fresh site with `stack::seed_site` in every test, and don't share
+Seed a fresh site with `harness::seed_site` in every test, and don't share
 sites between tests.

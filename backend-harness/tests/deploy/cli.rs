@@ -18,12 +18,14 @@
 
 //! The CLI under test: built once per binary from the product workspace.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::{env, fs};
 
-use crate::stack::api_url;
+use harness::api_url;
+use serde::Serialize;
 
 static CLI: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 
@@ -44,11 +46,30 @@ pub fn cli(config: &Path) -> Command {
     cmd
 }
 
-/// Writes `<dir>/config.toml` with one site.
+/// Writes `<dir>/config.toml` with one site, serialized with the same
+/// `toml` crate the CLI reads it with.
 pub fn write_config(dir: &Path, site: &str, auth: &str, site_path: &Path) -> PathBuf {
+    #[derive(Serialize)]
+    struct Config<'a> {
+        site: BTreeMap<&'a str, Site<'a>>,
+    }
+    #[derive(Serialize)]
+    struct Site<'a> {
+        auth: &'a str,
+        path: &'a Path,
+    }
+
+    let config = Config {
+        site: BTreeMap::from([(
+            site,
+            Site {
+                auth,
+                path: site_path,
+            },
+        )]),
+    };
     let path = dir.join("config.toml");
-    let site_path = site_path.to_string_lossy().replace('\\', "/");
-    let toml = format!("[site.\"{site}\"]\nauth = \"{auth}\"\npath = \"{site_path}\"\n");
+    let toml = toml::to_string(&config).expect("serializing the config");
     fs::write(&path, toml).expect("writing the config");
     path
 }
@@ -73,13 +94,20 @@ fn build_cli() -> Result<PathBuf, String> {
         .output()
         .map_err(|e| format!("running {cargo}: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
-    match parse_cli_artifact(&stdout) {
-        Some(cli) if out.status.success() => Ok(cli),
-        _ => Err(format!(
-            "building the CLI failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        )),
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() {
+        return Err(format!(
+            "building the CLI failed ({}):\n{stderr}",
+            out.status
+        ));
     }
+    parse_cli_artifact(&stdout).ok_or_else(|| {
+        format!(
+            "cargo built successfully but reported no `neocities-deploy` executable \
+             (manifest: {}).\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            manifest.display()
+        )
+    })
 }
 
 /// Finds the `neocities-deploy` executable in `cargo --message-format=json`
@@ -93,28 +121,47 @@ fn parse_cli_artifact(cargo_json: &str) -> Option<PathBuf> {
         .find_map(|v| v["executable"].as_str().map(PathBuf::from))
 }
 
-#[test]
-fn parse_cli_artifact_finds_executable() {
+#[cfg(test)]
+mod tests {
     use serde_json::json;
 
-    let lines = [
-        json!({
-            "reason": "compiler-artifact",
-            "target": { "name": "neocities-client" },
-            "executable": null,
-        }),
-        json!({
-            "reason": "compiler-artifact",
-            "target": { "name": "neocities-deploy" },
-            "executable": "/r/target/debug/neocities-deploy",
-        }),
-        json!({ "reason": "build-finished", "success": true }),
-    ];
-    let stdout: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    assert_eq!(
-        parse_cli_artifact(&stdout),
-        Some(PathBuf::from("/r/target/debug/neocities-deploy"))
-    );
-    let failed = json!({ "reason": "build-finished", "success": false });
-    assert_eq!(parse_cli_artifact(&failed.to_string()), None);
+    use super::*;
+
+    #[test]
+    fn parse_cli_artifact_finds_executable() {
+        let lines = [
+            json!({
+                "reason": "compiler-artifact",
+                "target": { "name": "neocities-client" },
+                "executable": null,
+            }),
+            json!({
+                "reason": "compiler-artifact",
+                "target": { "name": "neocities-deploy" },
+                "executable": "/r/target/debug/neocities-deploy",
+            }),
+            json!({ "reason": "build-finished", "success": true }),
+        ];
+        let stdout: String = lines.iter().map(|l| l.to_string() + "\n").collect();
+        assert_eq!(
+            parse_cli_artifact(&stdout),
+            Some(PathBuf::from("/r/target/debug/neocities-deploy"))
+        );
+        let failed = json!({ "reason": "build-finished", "success": false });
+        assert_eq!(parse_cli_artifact(&failed.to_string()), None);
+    }
+
+    #[test]
+    fn write_config_round_trips_awkward_values() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let site = "a\"b.c";
+        let auth = "user:p\u{e4}ss\\w\"o\nrd\u{1}";
+        let site_path = Path::new(r#"C:\some dir\"quoted""#);
+        let config = write_config(dir.path(), site, auth, site_path);
+
+        let parsed: toml::Table = toml::from_str(&fs::read_to_string(config).unwrap()).unwrap();
+        let entry = &parsed["site"][site];
+        assert_eq!(entry["auth"].as_str(), Some(auth));
+        assert_eq!(entry["path"].as_str(), site_path.to_str());
+    }
 }

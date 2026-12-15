@@ -19,9 +19,6 @@
 //! Deploy tests: the built `neocities-deploy` binary against the live
 //! backend. See backend-harness/README.md.
 
-#[path = "../common/stack.rs"]
-mod stack;
-
 mod cli;
 mod deploy;
 mod key;
@@ -31,9 +28,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Output;
 
+use harness::SeedSite;
+use neocities_client::response::ListEntry;
 use tempfile::TempDir;
-
-use crate::stack::SeedSite;
 
 /// Writes `files` under `root`, creating parent directories.
 fn write_tree(root: &Path, files: &[(&str, &[u8])]) {
@@ -49,10 +46,11 @@ fn write_tree(root: &Path, files: &[(&str, &[u8])]) {
 fn local_paths(root: &Path) -> BTreeSet<String> {
     fn walk(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
         for entry in fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
+            let entry = entry.unwrap();
+            let path = entry.path();
             let rel = path.strip_prefix(root).unwrap();
             out.insert(rel.to_string_lossy().replace('\\', "/"));
-            if path.is_dir() {
+            if entry.file_type().unwrap().is_dir() {
                 walk(root, &path, out);
             }
         }
@@ -81,10 +79,7 @@ fn assert_success(out: &Output) {
 }
 
 /// `path → field` for every remote file.
-fn remote_files(
-    site: &SeedSite,
-    field: fn(&neocities_client::response::ListEntry) -> String,
-) -> BTreeMap<String, String> {
+fn remote_files<T>(site: &SeedSite, field: impl Fn(&ListEntry) -> T) -> BTreeMap<String, T> {
     let entries = site.client().list().expect("listing the site");
     entries
         .iter()
