@@ -139,10 +139,26 @@ fn docker_compose(docker: &str, args: &[&str]) -> Result<String, String> {
             "`docker compose {}` failed ({}):\n{}",
             args.join(" "),
             out.status,
-            String::from_utf8_lossy(&out.stderr).trim_end()
+            last_lines(&String::from_utf8_lossy(&out.stderr), STDERR_LINES)
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// How much of a failed command's stderr to keep. A failed `up --build`
+/// prints the whole build log, and every test repeats the setup error.
+const STDERR_LINES: usize = 40;
+
+/// The last `n` lines of `text`, noting how many were cut.
+fn last_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    let cut = lines.len().saturating_sub(n);
+    let tail = lines[cut..].join("\n");
+    if cut == 0 {
+        tail
+    } else {
+        format!("[{cut} earlier lines cut]\n{tail}")
+    }
 }
 
 fn readme_hint(detail: impl Display) -> String {
@@ -291,6 +307,19 @@ fn parse_seed_output(stdout: &str) -> Result<SeedSite, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_lines_keeps_the_tail_of_long_output() {
+        let long: String = (0..100).map(|i| format!("line {i}\n")).collect();
+        let tail = last_lines(&long, 40);
+        assert!(
+            tail.starts_with("[60 earlier lines cut]\nline 60\n"),
+            "{tail}"
+        );
+        assert!(tail.ends_with("line 99"), "{tail}");
+        assert!(!tail.contains("line 59\n"), "{tail}");
+        assert_eq!(last_lines("a\nb\n", 40), "a\nb");
+    }
 
     #[test]
     fn sha1_hex_is_lowercase_hex() {
