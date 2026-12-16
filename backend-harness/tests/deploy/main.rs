@@ -22,6 +22,7 @@
 mod cli;
 mod deploy;
 mod key;
+mod list;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

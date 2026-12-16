@@ -46,3 +46,22 @@ fn key_swaps_password_for_api_key() {
     let stdout = String::from_utf8_lossy(&list.stdout);
     assert!(stdout.contains("index.html"), "{stdout}");
 }
+
+#[test]
+fn key_on_stale_site_leaves_config() {
+    // A stale site refuses password auth without counting a failed password.
+    let site = seed_site(SeedOptions {
+        stale: true,
+        ..Default::default()
+    });
+    let dir = TempDir::new().unwrap();
+    let credentials = format!("{}:{}", site.username, site.password);
+    let config = write_config(dir.path(), &site.username, &credentials, dir.path());
+    let before = fs::read(&config).unwrap();
+
+    let out = cli(&config).arg("key").output().unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("invalid_auth"), "{stderr}");
+    assert_eq!(fs::read(&config).unwrap(), before);
+}

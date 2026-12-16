@@ -537,3 +537,160 @@ fn test_deploy_deprecated_free_account_key_is_ignored_and_warned() {
         "{stderr}"
     );
 }
+
+#[test]
+fn test_deploy_without_local_index_keeps_remote_index_and_goes_on() {
+    // The server refuses to delete `index.html`. The deploy must warn and go
+    // on to the actions after it (`not_found.html` sorts after it), and
+    // succeed even without --ignore-errors.
+    let local = tempfile::tempdir().unwrap();
+    fs::write(local.path().join("page.html"), b"page\n").unwrap();
+
+    let mut server = Server::new();
+    let list = server
+        .mock("GET", "/list")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(list_body(&[
+            ("index.html", "00000000000000000000000000000000000001de"),
+            ("not_found.html", "000000000000000000000000000000000000404f"),
+        ]))
+        .create();
+    let delete_index = server
+        .mock("POST", "/delete")
+        .match_body(Matcher::UrlEncoded(
+            "filenames[]".to_owned(),
+            "index.html".to_owned(),
+        ))
+        .with_status(400)
+        .with_header("Content-Type", "application/json")
+        .with_body(
+            r#"{"result":"error","error_type":"cannot_delete_index",
+                "message":"you cannot delete your index.html file, canceled deleting"}"#,
+        )
+        .expect(1)
+        .create();
+    let delete_not_found = server
+        .mock("POST", "/delete")
+        .match_body(Matcher::UrlEncoded(
+            "filenames[]".to_owned(),
+            "not_found.html".to_owned(),
+        ))
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","message":"deleted"}"#)
+        .expect(1)
+        .create();
+    let upload_page = server
+        .mock("POST", "/upload")
+        .match_body(Matcher::Regex("page".to_owned()))
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .expect(1)
+        .create();
+
+    let config = common::config_file("apikeyvalue", local.path());
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("deploy")
+        .arg("--config")
+        .arg(config.path());
+    let output = cmd.assert().success().get_output().clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    list.assert();
+    delete_index.assert();
+    delete_not_found.assert();
+    upload_page.assert();
+    assert!(
+        stderr.contains(
+            "Server refused to delete \"index.html\": you cannot delete your index.html file, \
+             canceled deleting; it was left in place"
+        ),
+        "{stderr}"
+    );
+    // It isn't an upload, so it isn't in the "not uploaded" summary.
+    assert!(!stderr.contains("not uploaded"), "{stderr}");
+}
+
+#[test]
+fn test_deploy_skips_uploads_under_a_kept_index() {
+    // Locally `index.html` is a directory; remotely it is a file, which the
+    // server refuses to delete. Nothing can then be stored under
+    // `index.html/`, so those uploads must be skipped, not sent, and the
+    // deploy must go on and succeed.
+    let local = tempfile::tempdir().unwrap();
+    fs::create_dir(local.path().join("index.html")).unwrap();
+    fs::write(
+        local.path().join("index.html").join("a.html"),
+        b"under index\n",
+    )
+    .unwrap();
+    fs::write(local.path().join("zz.html"), b"after index\n").unwrap();
+
+    let mut server = Server::new();
+    let list = server
+        .mock("GET", "/list")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(list_body(&[(
+            "index.html",
+            "00000000000000000000000000000000000001de",
+        )]))
+        .create();
+    let delete_index = server
+        .mock("POST", "/delete")
+        .match_body(Matcher::UrlEncoded(
+            "filenames[]".to_owned(),
+            "index.html".to_owned(),
+        ))
+        .with_status(400)
+        .with_header("Content-Type", "application/json")
+        .with_body(
+            r#"{"result":"error","error_type":"cannot_delete_index",
+                "message":"you cannot delete your index.html file, canceled deleting"}"#,
+        )
+        .expect(1)
+        .create();
+    let upload_under_index = server
+        .mock("POST", "/upload")
+        .match_body(Matcher::Regex("under index".to_owned()))
+        .expect(0)
+        .create();
+    let upload_after = server
+        .mock("POST", "/upload")
+        .match_body(Matcher::Regex("after index".to_owned()))
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .expect(1)
+        .create();
+
+    let config = common::config_file("apikeyvalue", local.path());
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("deploy")
+        .arg("--config")
+        .arg(config.path());
+    let output = cmd.assert().success().get_output().clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    list.assert();
+    delete_index.assert();
+    upload_under_index.assert();
+    upload_after.assert();
+    assert!(
+        stderr.contains(
+            "Skipping \"index.html/a.html\": the site's index.html file is in its way, and the \
+             server can't delete it"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Site lorem.com: not uploaded: 1 file under index.html"),
+        "{stderr}"
+    );
+}
