@@ -24,6 +24,7 @@ use std::time::Duration;
 use harness::*;
 use tempfile::TempDir;
 
+use crate::cli::{cli, write_config};
 use crate::{assert_success, deploy, local_paths, remote_files, write_tree};
 
 #[test]
@@ -137,4 +138,136 @@ fn supporter_site_hosts_that_type() {
     let remote = remote_paths(&site.client());
     assert!(remote.contains("tool.exe"), "{remote:?}");
     assert_eq!(remote, local_paths(root.path()));
+}
+
+#[test]
+fn local_file_replaces_remote_dir() {
+    let site = seed_site(SeedOptions::default());
+    let root = TempDir::new().unwrap();
+    let r = root.path();
+    write_tree(
+        r,
+        &[("index.html", b"<p>home</p>"), ("x/a.html", b"<p>a</p>")],
+    );
+    assert_success(&deploy(&site, r));
+
+    fs::remove_dir_all(r.join("x")).unwrap();
+    write_tree(r, &[("x", b"now a file")]);
+    assert_success(&deploy(&site, r));
+
+    assert_eq!(remote_paths(&site.client()), local_paths(r));
+    let sha = remote_files(&site, |e| e.sha1_hash.clone());
+    assert_eq!(sha["x"], Some(sha1_hex(b"now a file")));
+}
+
+#[test]
+fn local_dir_replaces_remote_file() {
+    let site = seed_site(SeedOptions::default());
+    let root = TempDir::new().unwrap();
+    let r = root.path();
+    write_tree(r, &[("index.html", b"<p>home</p>"), ("x", b"a file")]);
+    assert_success(&deploy(&site, r));
+
+    fs::remove_file(r.join("x")).unwrap();
+    write_tree(r, &[("x/a.html", b"<p>a</p>")]);
+    assert_success(&deploy(&site, r));
+
+    assert_eq!(remote_paths(&site.client()), local_paths(r));
+}
+
+#[test]
+fn deleting_dir_skips_children_sorted_after_siblings() {
+    let site = seed_site(SeedOptions::default());
+    let root = TempDir::new().unwrap();
+    let r = root.path();
+    // `-` and `.` sort before `/`, so `a-b.html` and `a.d/…` come between
+    // `a` and `a/…` in the listing.
+    write_tree(
+        r,
+        &[
+            ("index.html", b"<p>home</p>"),
+            ("a/c.html", b"<p>c</p>"),
+            ("a/d/e.html", b"<p>e</p>"),
+            ("a-b.html", b"<p>b</p>"),
+            ("a.d/x.html", b"<p>x</p>"),
+        ],
+    );
+    assert_success(&deploy(&site, r));
+
+    for gone in ["a", "a-b.html", "a.d"] {
+        let path = r.join(gone);
+        if path.is_dir() {
+            fs::remove_dir_all(path).unwrap();
+        } else {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    assert_success(&deploy(&site, r));
+
+    let expected: BTreeSet<String> = ["index.html"].map(String::from).into();
+    assert_eq!(remote_paths(&site.client()), expected);
+}
+
+#[test]
+fn awkward_names_round_trip() {
+    let site = seed_site(SeedOptions::default());
+    let root = TempDir::new().unwrap();
+    let r = root.path();
+    write_tree(
+        r,
+        &[
+            ("index.html", b"<p>home</p>"),
+            ("sub dir/na\u{ef}ve file.html", b"<p>spaces</p>"),
+            ("q\"uote.html", b"<p>quote</p>"),
+        ],
+    );
+    assert_success(&deploy(&site, r));
+    assert_eq!(remote_paths(&site.client()), local_paths(r));
+    let before = remote_files(&site, |e| e.updated_at.clone());
+
+    // `updated_at` has one-second resolution.
+    sleep(Duration::from_millis(1100));
+    assert_success(&deploy(&site, r));
+
+    assert_eq!(remote_files(&site, |e| e.updated_at.clone()), before);
+}
+
+#[test]
+fn ignored_paths_are_not_uploaded() {
+    let site = seed_site(SeedOptions::default());
+    let root = TempDir::new().unwrap();
+    write_tree(
+        root.path(),
+        &[
+            ("index.html", b"<p>home</p>"),
+            (".git/config", b"[core]"),
+            (".env", b"SECRET=1"),
+            (".env.local", b"SECRET=2"),
+            (".neocitiesignore", b"notes.txt\n"),
+            ("notes.txt", b"private"),
+        ],
+    );
+    let out = deploy(&site, root.path());
+    assert_success(&out);
+
+    let expected: BTreeSet<String> = ["index.html"].map(String::from).into();
+    assert_eq!(remote_paths(&site.client()), expected);
+    // Absent because they were never sent, not because the server refused.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("Server rejected"), "{stderr}");
+}
+
+#[test]
+fn deploy_with_bad_api_key_fails() {
+    let site = seed_site(SeedOptions::default());
+    let root = TempDir::new().unwrap();
+    write_tree(root.path(), &[("index.html", b"<p>home</p>")]);
+    let dir = TempDir::new().unwrap();
+    let config = write_config(dir.path(), &site.username, "not-a-real-key", root.path());
+
+    let out = cli(&config).arg("deploy").output().unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("invalid_auth"), "{stderr}");
+    assert_eq!(remote_paths(&site.client()), default_files());
 }
