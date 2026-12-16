@@ -64,6 +64,8 @@ pub fn deploy(params: &Params) -> Result<()> {
 ///
 /// Likewise, the server never lets a site delete its `index.html`, so when
 /// the local tree has none, the remote one is left in place with a warning.
+/// If the local `index.html` is a directory, its files are skipped too: the
+/// remote file is in their way.
 fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     log::info!("Deploying site: {name}");
     if site.free_account.is_some() {
@@ -80,12 +82,24 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     // Path of the remote directory the previous action deleted, if any. A
     // local file replacing a remote directory is uploaded right after it.
     let mut deleted_dir: Option<String> = None;
+    // Set once the server refuses to delete `index.html`: the file stays, so
+    // nothing can be uploaded under `index.html/`.
+    let mut index_kept = false;
     for action in Action::make_strategy(local, remote) {
         let remote_note = if deleted_dir.take().as_deref() == Some(action.path()) {
             "the remote directory at its path had already been deleted"
         } else {
             "its remote copy, if any, was left untouched"
         };
+        if index_kept && action.path().starts_with("index.html/") {
+            log::warn!(
+                "Skipping {:?}: the site's index.html file is in its way, and the server can't \
+                 delete it",
+                action.path()
+            );
+            skipped.under_index += 1;
+            continue;
+        }
         if let Some(size) = action.oversize() {
             log::warn!(
                 "Skipping {:?}: it is {}, over the server's {} limit; {}",
@@ -121,6 +135,7 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
                         action.path(),
                         message
                     );
+                    index_kept = true;
                 }
                 None if params.ignore_errors => log::error!("{e}"),
                 None => return Err(e),
@@ -168,6 +183,10 @@ struct Skipped {
     file_type: usize,
     /// Files over [`MAX_UPLOAD_SIZE`], which were never sent.
     too_large: usize,
+    /// Files under a local `index.html` directory, which were never sent:
+    /// the site's `index.html` file, which the server can't delete, is in
+    /// their way.
+    under_index: usize,
 }
 
 impl Skipped {
@@ -188,6 +207,12 @@ impl Skipped {
         }
         if self.too_large > 0 {
             parts.push(format!("{} over the size limit", files(self.too_large)));
+        }
+        if self.under_index > 0 {
+            parts.push(format!(
+                "{} under index.html, which the server can't delete",
+                files(self.under_index)
+            ));
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
@@ -505,6 +530,12 @@ mod tests {
         assert_eq!(
             s.summary().unwrap(),
             "2 files whose types free accounts can't host, 2 files over the size limit"
+        );
+        s.under_index = 1;
+        assert!(
+            s.summary()
+                .unwrap()
+                .ends_with(", 1 file under index.html, which the server can't delete"),
         );
     }
 
