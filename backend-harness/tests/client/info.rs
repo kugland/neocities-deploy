@@ -32,7 +32,7 @@ fn free_site_reports_every_field() {
     assert!(!info.supporter);
     assert_eq!(info.domain, None);
     assert_eq!(info.tags, Vec::<String>::new());
-    assert!(!info.created_at.is_empty());
+    assert_ne!(info.created_at, "");
     // The seed sets `site_updated_at`, so a fresh seed site has one.
     assert!(info.last_updated.is_some());
     assert_eq!(info.latest_ipfs_hash, None);
