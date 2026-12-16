@@ -61,6 +61,9 @@ pub fn deploy(params: &Params) -> Result<()> {
 /// on. Since they still exist locally, their remote copies, if any, are left
 /// untouched, except for a remote directory at the same path, which is
 /// deleted before the upload is tried.
+///
+/// Likewise, the server never lets a site delete its `index.html`, so when
+/// the local tree has none, the remote one is left in place with a warning.
 fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     log::info!("Deploying site: {name}");
     if site.free_account.is_some() {
@@ -103,7 +106,7 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
                 }
             }
             Err(e) => match rejection(&e) {
-                Some(message) => {
+                Some(Rejection::FileType(message)) => {
                     log::warn!(
                         "Server rejected {:?}: {}; {}",
                         action.path(),
@@ -111,6 +114,13 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
                         remote_note
                     );
                     skipped.file_type += 1;
+                }
+                Some(Rejection::IndexDeletion(message)) => {
+                    log::warn!(
+                        "Server refused to delete {:?}: {}; it was left in place",
+                        action.path(),
+                        message
+                    );
                 }
                 None if params.ignore_errors => log::error!("{e}"),
                 None => return Err(e),
@@ -123,20 +133,30 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     Ok(())
 }
 
-/// If the error is the server refusing an uploaded file because of its type,
-/// return the server's message.
+/// A server refusal that concerns a single action and says nothing about the
+/// rest of the deploy. Each variant holds the server's message.
+#[derive(Debug, PartialEq)]
+enum Rejection<'a> {
+    /// The uploaded file's type is not allowed for the account (most likely
+    /// a free account, or a supporter plan that lapsed).
+    FileType(&'a str),
+    /// The action tried to delete the site's `index.html`, which the server
+    /// never allows.
+    IndexDeletion(&'a str),
+}
+
+/// If the error is a [`Rejection`], return it.
 ///
-/// This error says nothing about the rest of the deploy: the file's type is
-/// not allowed for the account (most likely a free account, or a supporter
-/// plan that lapsed). Files over the size limit are never sent (see
-/// [`Action::oversize`]), so a [`ErrorKind::TooLarge`] means the site is out
-/// of space, which stops the deploy.
-fn rejection(error: &anyhow::Error) -> Option<&str> {
+/// Files over the size limit are never sent (see [`Action::oversize`]), so a
+/// [`ErrorKind::TooLarge`] means the site is out of space, which stops the
+/// deploy.
+fn rejection(error: &anyhow::Error) -> Option<Rejection<'_>> {
     match error.downcast_ref::<neocities_client::Error>()? {
-        neocities_client::Error::Api {
-            kind: ErrorKind::InvalidFileType,
-            message,
-        } => Some(message),
+        neocities_client::Error::Api { kind, message } => match kind {
+            ErrorKind::InvalidFileType => Some(Rejection::FileType(message)),
+            ErrorKind::CannotDeleteIndex => Some(Rejection::IndexDeletion(message)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -489,14 +509,21 @@ mod tests {
     }
 
     #[test]
-    fn rejection_only_for_invalid_file_type() {
+    fn rejection_only_for_single_action_refusals() {
         let api = |kind| {
             anyhow::Error::from(neocities_client::Error::Api {
                 message: "msg".to_owned(),
                 kind,
             })
         };
-        assert_eq!(rejection(&api(ErrorKind::InvalidFileType)), Some("msg"));
+        assert_eq!(
+            rejection(&api(ErrorKind::InvalidFileType)),
+            Some(Rejection::FileType("msg"))
+        );
+        assert_eq!(
+            rejection(&api(ErrorKind::CannotDeleteIndex)),
+            Some(Rejection::IndexDeletion("msg"))
+        );
         // Out of space: every later upload would fail too.
         assert!(rejection(&api(ErrorKind::TooLarge)).is_none());
         assert!(rejection(&api(ErrorKind::InvalidAuth)).is_none());

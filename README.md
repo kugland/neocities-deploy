@@ -113,6 +113,10 @@ files already on the site are left untouched, not deleted. Each site ends
 with a summary of the skipped files. The old `free_account` key is
 deprecated and ignored; a warning is shown if it is present.
 
+* Files on the site that aren't in the local tree are deleted, except
+`index.html`: the server never lets a site delete it, so if the local tree has
+none, the site's copy stays and a warning is shown.
+
 ## .neocitiesignore
 
 The `.neocitiesignore` file is a text file that specifies files and directories

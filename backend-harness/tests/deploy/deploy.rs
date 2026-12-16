@@ -141,6 +141,25 @@ fn supporter_site_hosts_that_type() {
 }
 
 #[test]
+fn deploy_without_index_keeps_remote_index() {
+    let site = seed_site(SeedOptions::default());
+    let root = TempDir::new().unwrap();
+    write_tree(root.path(), &[("page.html", b"<p>page</p>")]);
+    let out = deploy(&site, root.path());
+    assert_success(&out);
+
+    // The default files that sort after `index.html` are gone too, so the
+    // refused deletion didn't stop the deploy.
+    let expected: BTreeSet<String> = ["index.html", "page.html"].map(String::from).into();
+    assert_eq!(remote_paths(&site.client()), expected);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Server refused to delete \"index.html\""),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn local_file_replaces_remote_dir() {
     let site = seed_site(SeedOptions::default());
     let root = TempDir::new().unwrap();
