@@ -27,15 +27,17 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 const NEOCITIES_IGNORE: &str = ".neocitiesignore";
 
-/// Check whether a file or directory name is one that is never uploaded, as
-/// if it were listed in every `.neocitiesignore`.
+/// Check whether an entry is one that is never uploaded, as if it were
+/// listed in every `.neocitiesignore`.
 ///
 /// These are `.git` (a repository or a submodule's link to one), and `.env`
-/// and `.env.*` (environment files, which often hold secrets). The server
-/// would accept most of them, since it hosts any text file, and publish them.
-fn is_never_uploaded(name: &OsStr) -> bool {
+/// and `.env.*` files (environment files, which often hold secrets).
+/// Directories with those names are not, as they aren't environment files.
+/// The server would accept most of them, since it hosts any text file, and
+/// publish them.
+fn is_never_uploaded(name: &OsStr, is_dir: bool) -> bool {
     let name = name.as_encoded_bytes();
-    name == b".git" || name == b".env" || name.starts_with(b".env.")
+    name == b".git" || (!is_dir && (name == b".env" || name.starts_with(b".env.")))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,7 +162,10 @@ pub fn local_tree(root: impl Into<PathBuf>) -> Result<Vec<Entry>> {
         .git_global(false)
         .git_ignore(false)
         .add_custom_ignore_filename(NEOCITIES_IGNORE)
-        .filter_entry(|e| e.depth() == 0 || !is_never_uploaded(e.file_name()))
+        .filter_entry(|e| {
+            let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+            e.depth() == 0 || !is_never_uploaded(e.file_name(), is_dir)
+        })
         .build();
 
     let mut tree: Vec<_> = walk
@@ -265,9 +270,36 @@ mod tests {
     }
 
     #[test]
+    fn test_local_tree_ignores_env_files_but_not_env_directories() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join(".env"), "SECRET=1").unwrap();
+        let env_dir = root.path().join(".env.d");
+        fs::create_dir(&env_dir).unwrap();
+        fs::write(env_dir.join("page.html"), "x").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            // Links are followed, so what counts is what they point to.
+            symlink(".env", root.path().join(".env.link")).unwrap();
+            symlink(".env.d", root.path().join(".env.dirlink")).unwrap();
+        }
+        let tree = local_tree(root.path()).unwrap();
+        let mut expected = vec![".env.d", ".env.d/page.html"];
+        if cfg!(unix) {
+            expected.extend([".env.dirlink", ".env.dirlink/page.html"]);
+        }
+        assert_equal(tree.iter().map(|e| e.path.as_str()), expected);
+        root.close().unwrap();
+    }
+
+    #[test]
     fn never_uploaded_names() {
         for name in [".git", ".env", ".env.local", ".env.production"] {
-            assert!(is_never_uploaded(OsStr::new(name)), "{name}");
+            assert!(is_never_uploaded(OsStr::new(name), false), "{name}");
+        }
+        assert!(is_never_uploaded(OsStr::new(".git"), true));
+        for name in [".env", ".env.d"] {
+            assert!(!is_never_uploaded(OsStr::new(name), true), "{name}");
         }
         for name in [
             ".gitignore",
@@ -279,7 +311,7 @@ mod tests {
             ".environment",
             ".well-known",
         ] {
-            assert!(!is_never_uploaded(OsStr::new(name)), "{name}");
+            assert!(!is_never_uploaded(OsStr::new(name), false), "{name}");
         }
     }
 
