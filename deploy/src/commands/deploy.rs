@@ -75,7 +75,7 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
         );
     }
     let client = site.build_client(params.api_url.as_deref())?;
-    let local = trees::local_tree(&site.path)?;
+    let local = trees::local_tree(&site.path, !params.no_default_ignores)?;
     let list = client.list()?;
     let remote = trees::remote_tree(&list)?;
     let mut skipped = Skipped::default();
