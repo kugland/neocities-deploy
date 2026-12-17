@@ -48,6 +48,9 @@ pub struct Params {
     #[allow(clippy::doc_markdown)]
     #[clap(long, global = true, value_name = "URL", value_parser = parse_api_url)]
     pub api_url: Option<String>,
+    /// Upload .git, and .env and .env.* files, which are otherwise ignored.
+    #[clap(long, global = true)]
+    pub no_default_ignores: bool,
     /// More verbosity.
     #[clap(short, long, global = true, action = Count)]
     verbose: Option<u8>,
@@ -445,6 +448,7 @@ mod tests {
             sites: vec![],
             ignore_errors: false,
             api_url: None,
+            no_default_ignores: false,
             verbose,
             quiet,
             command: Command::List,
@@ -529,6 +533,7 @@ mod tests {
             sites: vec![],
             ignore_errors: false,
             api_url: None,
+            no_default_ignores: false,
             verbose: None,
             quiet: None,
             command: Command::List,
@@ -546,6 +551,7 @@ mod tests {
             sites: vec!["ipsum.com".to_owned()],
             ignore_errors: false,
             api_url: None,
+            no_default_ignores: false,
             verbose: None,
             quiet: None,
             command: Command::List,
@@ -563,6 +569,7 @@ mod tests {
             sites: vec!["nope.com".to_owned()],
             ignore_errors: false,
             api_url: None,
+            no_default_ignores: false,
             verbose: None,
             quiet: None,
             command: Command::List,
@@ -578,6 +585,7 @@ mod tests {
             sites: vec![],
             ignore_errors: false,
             api_url: None,
+            no_default_ignores: false,
             verbose: None,
             quiet: None,
             command: Command::List,
@@ -595,6 +603,7 @@ mod tests {
             sites: vec![],
             ignore_errors: false,
             api_url: None,
+            no_default_ignores: false,
             verbose: None,
             quiet: None,
             command: Command::Deploy,

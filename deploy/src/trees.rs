@@ -27,15 +27,16 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 const NEOCITIES_IGNORE: &str = ".neocitiesignore";
 
-/// Check whether an entry is one that is never uploaded, as if it were
-/// listed in every `.neocitiesignore`.
+/// Check whether an entry is a default ignore: one that is not uploaded, as if
+/// it were listed in every `.neocitiesignore`, unless default ignores are
+/// turned off.
 ///
 /// These are `.git` (a repository or a submodule's link to one), and `.env`
 /// and `.env.*` files (environment files, which often hold secrets).
 /// Directories with those names are not, as they aren't environment files.
 /// The server would accept most of them, since it hosts any text file, and
 /// publish them.
-fn is_never_uploaded(name: &OsStr, is_dir: bool) -> bool {
+fn is_default_ignore(name: &OsStr, is_dir: bool) -> bool {
     let name = name.as_encoded_bytes();
     name == b".git" || (!is_dir && (name == b".env" || name.starts_with(b".env.")))
 }
@@ -152,7 +153,10 @@ pub fn remote_tree(list: &[ListEntry]) -> Result<Vec<Entry>> {
 }
 
 /// Create a local file tree from a path.
-pub fn local_tree(root: impl Into<PathBuf>) -> Result<Vec<Entry>> {
+///
+/// Unless `default_ignores` is false, entries for which
+/// [`is_default_ignore`] holds are left out.
+pub fn local_tree(root: impl Into<PathBuf>, default_ignores: bool) -> Result<Vec<Entry>> {
     let root = root.into().canonicalize()?;
 
     let walk = ignore::WalkBuilder::new(&root)
@@ -162,9 +166,9 @@ pub fn local_tree(root: impl Into<PathBuf>) -> Result<Vec<Entry>> {
         .git_global(false)
         .git_ignore(false)
         .add_custom_ignore_filename(NEOCITIES_IGNORE)
-        .filter_entry(|e| {
+        .filter_entry(move |e| {
             let is_dir = e.file_type().is_some_and(|t| t.is_dir());
-            e.depth() == 0 || !is_never_uploaded(e.file_name(), is_dir)
+            !default_ignores || e.depth() == 0 || !is_default_ignore(e.file_name(), is_dir)
         })
         .build();
 
@@ -217,7 +221,7 @@ mod tests {
     #[test]
     fn test_local_tree() {
         let root = create_local_tree();
-        let tree = local_tree(root.path()).unwrap();
+        let tree = local_tree(root.path(), true).unwrap();
         assert_equal(
             tree.iter().map(|e| &e.path),
             ["empty", "hello", "hello.txt", "subdir", "subdir/goodbye"],
@@ -255,7 +259,7 @@ mod tests {
         fs::write(root.path().join(".gitignore"), "x").unwrap();
         fs::write(root.path().join(".environment"), "x").unwrap();
         fs::write(root.path().join(".envrc"), "x").unwrap();
-        let tree = local_tree(root.path()).unwrap();
+        let tree = local_tree(root.path(), true).unwrap();
         assert_equal(
             tree.iter().map(|e| &e.path),
             [
@@ -264,6 +268,28 @@ mod tests {
                 ".gitignore",
                 ".well-known",
                 ".well-known/atproto-did",
+            ],
+        );
+        root.close().unwrap();
+    }
+
+    #[test]
+    fn test_local_tree_without_default_ignores() {
+        let root = create_local_tree();
+        let tree = local_tree(root.path(), false).unwrap();
+        assert_equal(
+            tree.iter().map(|e| &e.path),
+            [
+                ".env",
+                ".git",
+                ".git/config",
+                "empty",
+                "hello",
+                "hello.txt",
+                "subdir",
+                "subdir/.env.local",
+                "subdir/.git",
+                "subdir/goodbye",
             ],
         );
         root.close().unwrap();
@@ -283,7 +309,7 @@ mod tests {
             symlink(".env", root.path().join(".env.link")).unwrap();
             symlink(".env.d", root.path().join(".env.dirlink")).unwrap();
         }
-        let tree = local_tree(root.path()).unwrap();
+        let tree = local_tree(root.path(), true).unwrap();
         let mut expected = vec![".env.d", ".env.d/page.html"];
         if cfg!(unix) {
             expected.extend([".env.dirlink", ".env.dirlink/page.html"]);
@@ -293,13 +319,13 @@ mod tests {
     }
 
     #[test]
-    fn never_uploaded_names() {
+    fn default_ignore_names() {
         for name in [".git", ".env", ".env.local", ".env.production"] {
-            assert!(is_never_uploaded(OsStr::new(name), false), "{name}");
+            assert!(is_default_ignore(OsStr::new(name), false), "{name}");
         }
-        assert!(is_never_uploaded(OsStr::new(".git"), true));
+        assert!(is_default_ignore(OsStr::new(".git"), true));
         for name in [".env", ".env.d"] {
-            assert!(!is_never_uploaded(OsStr::new(name), true), "{name}");
+            assert!(!is_default_ignore(OsStr::new(name), true), "{name}");
         }
         for name in [
             ".gitignore",
@@ -311,7 +337,7 @@ mod tests {
             ".environment",
             ".well-known",
         ] {
-            assert!(!is_never_uploaded(OsStr::new(name), false), "{name}");
+            assert!(!is_default_ignore(OsStr::new(name), false), "{name}");
         }
     }
 
