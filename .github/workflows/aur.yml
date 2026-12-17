@@ -16,6 +16,7 @@ jobs:
     environment: aur
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -83,7 +84,12 @@ jobs:
       - name: Push updates to AUR
         run: nix develop .#aur -c push
 
-      - name: Commit to this repository
+      # master requires the CI Gate check, which a commit pushed from here
+      # can't have, so open a PR instead. PRs opened with GITHUB_TOKEN don't
+      # trigger CI either; merge it with an admin bypass.
+      - name: Open a PR against this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git add aur
           if git diff --cached --quiet; then
@@ -91,8 +97,14 @@ jobs:
             exit 0
           fi
           VERSION="$(sed -n 's/^pkgver=//p' aur/neocities-deploy/PKGBUILD)"
+          BRANCH="chore/aur-$VERSION"
           git commit -m "chore(aur): update aur packages to version $VERSION"
           # On release events HEAD is the tag, which may be behind master
           git fetch origin master
           git rebase origin/master
-          git push origin HEAD:master
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+          if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base master --head "$BRANCH" \
+              --title "chore(aur): update aur packages to version $VERSION" \
+              --body "Syncs \`aur/\` with the packages this release pushed to the AUR (run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+          fi
