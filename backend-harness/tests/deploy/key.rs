@@ -19,6 +19,7 @@
 use std::fs;
 
 use harness::*;
+use serde_json::Value;
 use tempfile::TempDir;
 
 use crate::assert_success;
@@ -41,10 +42,15 @@ fn key_swaps_password_for_api_key() {
         "{saved}"
     );
 
-    let list = cli(&config).arg("list").output().unwrap();
+    let list = cli(&config).args(["list", "--json"]).output().unwrap();
     assert_success(&list);
-    let stdout = String::from_utf8_lossy(&list.stdout);
-    assert!(stdout.contains("index.html"), "{stdout}");
+    let json: Value = serde_json::from_slice(&list.stdout).unwrap();
+    let listed = json[&site.username]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["path"].as_str().unwrap().trim_start_matches('/') == "index.html");
+    assert!(listed, "{json}");
 }
 
 #[test]

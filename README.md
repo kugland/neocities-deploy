@@ -60,9 +60,16 @@ and is not endorsed by Neocities.
 
 * `key`: Replace credentials with API keys in the config file.
 
+* `info`: Show information about the site(s): views, hits, creation and last update times,
+  custom domain, supporter status and tags.
+
 * `list`: List files on the site(s).
 
 * `deploy`: Deploy local files to the site(s).
+
+`info` and `list` accept `--json` to print a single JSON object keyed by site name, for use in
+scripts (e.g. `neocities-deploy list --json | jq -r '.["mysite"][].path'`). With
+`--ignore-errors`, sites that fail are left out of the object.
 
 ## Configuration
 

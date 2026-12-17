@@ -23,6 +23,7 @@ neocities-client = { path = "../client" }
 parse-display.workspace = true
 pretty_env_logger = "0.6.0"
 serde.workspace = true
+serde_json.workspace = true
 sha1.workspace = true
 toml.workspace = true
 url = "2.5.0"
@@ -31,5 +32,4 @@ url = "2.5.0"
 assert_cmd = "2.1.2"
 mockito.workspace = true
 predicates = { version = "3.1.0", default-features = false }
-serde_json.workspace = true
 tempfile.workspace = true

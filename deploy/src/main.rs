@@ -41,7 +41,8 @@ fn main() -> Result<()> {
     match params.command {
         Command::Config => commands::config(&params),
         Command::Key => commands::key(&params),
-        Command::List => commands::list(&params),
+        Command::Info { json } => commands::info(&params, json),
+        Command::List { json } => commands::list(&params, json),
         Command::Deploy => commands::deploy(&params),
     }?;
 

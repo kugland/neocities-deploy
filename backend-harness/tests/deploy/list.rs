@@ -17,37 +17,42 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use harness::*;
+use serde_json::Value;
 use tempfile::TempDir;
 
 use crate::cli::{cli, write_config};
 use crate::{assert_success, deploy, write_tree};
 
 #[test]
-fn list_shows_dirs_and_sizes() {
+fn list_json_reports_dirs_sizes_and_sha1() {
     let site = seed_site(SeedOptions::default());
     let root = TempDir::new().unwrap();
+    let content = b"<p>a page</p>";
     write_tree(
         root.path(),
-        &[
-            ("index.html", b"<p>home</p>"),
-            ("sub/page.html", b"<p>a page</p>"),
-        ],
+        &[("index.html", b"<p>home</p>"), ("sub/page.html", content)],
     );
     assert_success(&deploy(&site, root.path()));
 
     let dir = TempDir::new().unwrap();
     let config = write_config(dir.path(), &site.username, &site.api_key, root.path());
-    let out = cli(&config).arg("list").output().unwrap();
+    let out = cli(&config).args(["list", "--json"]).output().unwrap();
     assert_success(&out);
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let lines: Vec<&str> = stdout.lines().collect();
-    // Sizes come from the server: 11 and 13 bytes.
-    let expected = [
-        format!("Listing site {}", site.username),
-        format!("{:>10}  index.html", "11 B"),
-        format!("{:>10}  sub/", ""),
-        format!("{:>10}  sub/page.html", "13 B"),
-    ];
-    assert_eq!(lines, expected, "{stdout}");
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let entries = json[&site.username].as_array().unwrap();
+    let paths: Vec<_> = entries
+        .iter()
+        .map(|e| e["path"].as_str().unwrap().trim_start_matches('/'))
+        .collect();
+    assert_eq!(paths, ["index.html", "sub", "sub/page.html"], "{json}");
+
+    // Sizes and hashes come from the server.
+    assert_eq!(entries[0]["is_directory"], false);
+    assert_eq!(entries[0]["size"], 11);
+    assert_eq!(entries[1]["is_directory"], true);
+    assert_eq!(entries[1]["size"], Value::Null);
+    assert_eq!(entries[2]["is_directory"], false);
+    assert_eq!(entries[2]["size"], content.len());
+    assert_eq!(entries[2]["sha1_hash"], sha1_hex(content));
 }

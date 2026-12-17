@@ -20,12 +20,12 @@
 //! the Neocities API.
 
 use crate::{Error, ErrorKind, Result};
-use serde::{Deserialize, de::Error as SerdeError};
+use serde::{Deserialize, Serialize, de::Error as SerdeError};
 use serde_json::Value;
 use ureq::{Body, http::Response};
 
 /// Type for the response of the `/api/info` endpoint.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug)]
 pub struct Info {
     /// Name of the site
     pub sitename: String,
@@ -49,6 +49,7 @@ pub struct Info {
     /// IPFS archiving has been removed from Neocities and the server no
     /// longer sends this field, so it is always `None`.
     #[deprecated(note = "the Neocities API no longer returns this field")]
+    #[serde(skip_serializing)]
     pub latest_ipfs_hash: Option<String>,
 }
 
@@ -58,7 +59,7 @@ pub struct Info {
 /// *Note:* This represents a directory entry, which can be either a file or a
 /// directory. For files, all fields should be present; for directories,
 /// `size` and `sha1_hash` will be absent.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug)]
 pub struct ListEntry {
     /// Path of the file
     pub path: String,
