@@ -281,7 +281,7 @@ pub fn client_with(auth: Auth) -> Client {
     Client::new(auth).with_base_url(api_url())
 }
 
-/// Every path the server lists, files and directories, without a leading `/`.
+/// Every path the server lists, files and directories, exactly as listed.
 ///
 /// # Panics
 ///
@@ -289,10 +289,7 @@ pub fn client_with(auth: Auth) -> Client {
 #[must_use]
 pub fn remote_paths(client: &Client) -> BTreeSet<String> {
     let entries = client.list().expect("listing the site");
-    entries
-        .into_iter()
-        .map(|e| e.path.trim_start_matches('/').to_owned())
-        .collect()
+    entries.into_iter().map(|e| e.path).collect()
 }
 
 /// The lowercase hex SHA-1 of `content`, as `/api/list` reports it.

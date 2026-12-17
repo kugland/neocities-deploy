@@ -86,6 +86,6 @@ fn remote_files<T>(site: &SeedSite, field: impl Fn(&ListEntry) -> T) -> BTreeMap
     entries
         .iter()
         .filter(|e| !e.is_directory)
-        .map(|e| (e.path.trim_start_matches('/').to_owned(), field(e)))
+        .map(|e| (e.path.clone(), field(e)))
         .collect()
 }

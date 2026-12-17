@@ -35,7 +35,7 @@ fn entries_report_directories_sizes_and_sha1() {
     let find = |p: &str| {
         entries
             .iter()
-            .find(|e| e.path.trim_start_matches('/') == p)
+            .find(|e| e.path == p)
             .unwrap_or_else(|| panic!("{p} not listed: {entries:?}"))
     };
     let dir = find("d");

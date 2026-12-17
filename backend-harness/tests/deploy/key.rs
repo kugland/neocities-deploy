@@ -49,7 +49,7 @@ fn key_swaps_password_for_api_key() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|e| e["path"].as_str().unwrap().trim_start_matches('/') == "index.html");
+        .any(|e| e["path"].as_str().unwrap() == "index.html");
     assert!(listed, "{json}");
 }
 

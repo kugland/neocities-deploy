@@ -43,7 +43,7 @@ fn list_json_reports_dirs_sizes_and_sha1() {
     let entries = json[&site.username].as_array().unwrap();
     let paths: Vec<_> = entries
         .iter()
-        .map(|e| e["path"].as_str().unwrap().trim_start_matches('/'))
+        .map(|e| e["path"].as_str().unwrap())
         .collect();
     assert_eq!(paths, ["index.html", "sub", "sub/page.html"], "{json}");
 
