@@ -27,8 +27,8 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 const NEOCITIES_IGNORE: &str = ".neocitiesignore";
 
-/// Check whether an entry is a default ignore: one that is not uploaded, as if
-/// it were listed in every `.neocitiesignore`, unless default ignores are
+/// Check whether an entry is a default ignore: one that is not uploaded, as
+/// if it were listed in every `.neocitiesignore`, unless default ignores are
 /// turned off.
 ///
 /// These are `.git` (a repository or a submodule's link to one), and `.env`
