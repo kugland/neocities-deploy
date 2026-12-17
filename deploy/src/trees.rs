@@ -17,7 +17,6 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use anyhow::{Result, anyhow};
-use itertools::Itertools;
 use neocities_client::response::ListEntry;
 use sha1::{Digest, Sha1};
 use std::ffi::OsStr;
@@ -41,121 +40,111 @@ fn is_default_ignore(name: &OsStr, is_dir: bool) -> bool {
     name == b".git" || (!is_dir && (name == b".env" || name.starts_with(b".env.")))
 }
 
+/// A file or directory, local or on the site.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
-    /// Path of the entry, relative to the root of the tree.
+    /// Path of the entry, relative to the root of the tree and
+    /// `/`-separated.
     pub path: String,
-    /// Information about the file, if it is a file.
-    pub info: Option<FileInfo>,
-    /// Full path to the file on the local file system, if it is local.
-    pub local_path: Option<PathBuf>,
+    /// Whether the entry is a file (with its size and hash) or a directory.
+    pub kind: EntryKind,
 }
 
+/// Whether an [`Entry`] is a file or a directory.
 #[derive(Debug, Clone, PartialEq)]
-pub struct FileInfo {
-    /// Size of the file in bytes.
-    pub size: u64,
-    /// SHA-1 hash of the file.
-    pub sha1_sum: String,
+pub enum EntryKind {
+    /// A directory.
+    Directory,
+    /// A file.
+    File {
+        /// Size of the file in bytes.
+        size: u64,
+        /// SHA-1 hash of the file, in lowercase hex.
+        sha1_hash: String,
+    },
 }
 
 impl Entry {
     /// Test whether the entry is a file.
     pub fn is_file(&self) -> bool {
-        self.info.is_some()
-    }
-
-    /// Check whether two entries have the same content.
-    pub fn is_same(&self, other: &Self) -> bool {
-        self.info == other.info
+        matches!(self.kind, EntryKind::File { .. })
     }
 
     /// Create a new `Entry` from the local file system.
     fn local(root: &Path, entry: &ignore::DirEntry) -> Result<Self> {
-        let local_path = entry.path();
         // `{:?}` shows the bytes that aren't UTF-8; `display()` would hide
         // them.
         #[allow(clippy::unnecessary_debug_formatting)]
-        let path = local_path
+        let path = entry
+            .path()
             .strip_prefix(root)
-            .unwrap_or_else(|_| entry.path())
+            .expect("the walk only yields paths under its root")
             .to_str()
-            .ok_or(anyhow!("Non-UTF-8 path: {:?}", entry.path()))?
-            .to_owned();
-        let path = if MAIN_SEPARATOR == '/' {
-            path
-        } else {
-            // Replace Windows path separators with Unix ones.
-            path.replace(MAIN_SEPARATOR, "/")
-        };
-        let local_path = Some(local_path.canonicalize()?);
+            .ok_or_else(|| anyhow!("Non-UTF-8 path: {:?}", entry.path()))?
+            .replace(MAIN_SEPARATOR, "/");
         let metadata = entry.metadata()?;
-        let info = if metadata.is_dir() {
-            None
+        let kind = if metadata.is_dir() {
+            EntryKind::Directory
         } else {
-            let size = metadata.len();
-            let sha1_sum = {
-                let contents = fs::read(entry.path())?;
-                Sha1::digest(contents)
+            let contents = fs::read(entry.path())?;
+            EntryKind::File {
+                size: metadata.len(),
+                sha1_hash: Sha1::digest(contents)
                     .iter()
                     .fold(String::new(), |mut hex, b| {
                         let _ = write!(hex, "{b:02x}");
                         hex
-                    })
-            };
-            Some(FileInfo { size, sha1_sum })
+                    }),
+            }
         };
-        Ok(Self {
-            path,
-            info,
-            local_path,
-        })
+        Ok(Self { path, kind })
     }
 }
 
-// Conversion of API’s `ListEntry` to `Entry`.
+// Conversion of the API's `ListEntry` to `Entry`.
 //
-// This is fallible rather than an `expect`-ing `From` impl:
-// `size`/`sha1_hash` come straight off the network, and the API's own
-// contract only promises they're present for non-directory entries (see
-// `ListEntry`'s docs), so a malformed or unexpected response must surface as
-// an error instead of panicking the whole process.
-impl TryFrom<&ListEntry> for Entry {
+// The API only promises `size` and `sha1_hash` for files (see `ListEntry`'s
+// docs), and they come straight off the network, so a file without them is
+// an error rather than a panic.
+impl TryFrom<ListEntry> for Entry {
     type Error = anyhow::Error;
 
-    fn try_from(entry: &ListEntry) -> Result<Self> {
-        let info = if entry.is_directory {
-            None
-        } else {
-            Some(FileInfo {
-                size: entry
-                    .size
-                    .ok_or_else(|| anyhow!("Remote file {:?} has no size", entry.path))?,
-                sha1_sum: entry
-                    .sha1_hash
-                    .clone()
-                    .ok_or_else(|| anyhow!("Remote file {:?} has no SHA-1 hash", entry.path))?,
-            })
+    fn try_from(entry: ListEntry) -> Result<Self> {
+        let kind = match entry {
+            ListEntry {
+                is_directory: true, ..
+            } => EntryKind::Directory,
+            ListEntry {
+                size: Some(size),
+                sha1_hash: Some(sha1_hash),
+                ..
+            } => EntryKind::File { size, sha1_hash },
+            ListEntry { ref path, .. } => {
+                return Err(anyhow!("Remote file {path:?} has no size or no SHA-1 hash"));
+            }
         };
         Ok(Self {
-            path: entry.path.clone(),
-            info,
-            local_path: None,
+            path: entry.path,
+            kind,
         })
     }
 }
 
-/// Create a tree from a list of [`ListEntry`] from the API.
-pub fn remote_tree(list: &[ListEntry]) -> Result<Vec<Entry>> {
-    let mut res: Vec<_> = list.iter().map(Entry::try_from).try_collect()?;
-    res.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(res)
+/// Create a tree from the site's [`ListEntry`]s.
+pub fn remote_tree(list: Vec<ListEntry>) -> Result<Vec<Entry>> {
+    let mut tree = list
+        .into_iter()
+        .map(Entry::try_from)
+        .collect::<Result<Vec<_>>>()?;
+    tree.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(tree)
 }
 
 /// Create a local file tree from a path.
 ///
-/// Unless `default_ignores` is false, entries for which
-/// [`is_default_ignore`] holds are left out.
+/// `.neocitiesignore` files and the entries they list are left out, as are,
+/// unless `default_ignores` is false, entries for which
+/// [`is_default_ignore`] holds.
 pub fn local_tree(root: impl Into<PathBuf>, default_ignores: bool) -> Result<Vec<Entry>> {
     let root = root.into().canonicalize()?;
 
@@ -168,16 +157,17 @@ pub fn local_tree(root: impl Into<PathBuf>, default_ignores: bool) -> Result<Vec
         .add_custom_ignore_filename(NEOCITIES_IGNORE)
         .filter_entry(move |e| {
             let is_dir = e.file_type().is_some_and(|t| t.is_dir());
-            !default_ignores || e.depth() == 0 || !is_default_ignore(e.file_name(), is_dir)
+            e.file_name() != NEOCITIES_IGNORE
+                && !(default_ignores && is_default_ignore(e.file_name(), is_dir))
         })
         .build();
 
-    let mut tree: Vec<_> = walk
-        .into_iter()
+    let mut tree = walk
+        // The walk starts with the root itself, which is not in the tree.
+        // (`min_depth(1)` would leave it out, but also its ignore file.)
+        .filter(|e| !matches!(e, Ok(e) if e.depth() == 0))
         .map(|e| Entry::local(&root, &e?))
-        .filter_ok(|e| !e.path.is_empty())
-        .filter_ok(|e| !e.local_path.as_ref().unwrap().ends_with(NEOCITIES_IGNORE))
-        .try_collect()?;
+        .collect::<Result<Vec<_>>>()?;
 
     tree.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -226,26 +216,19 @@ mod tests {
             tree.iter().map(|e| &e.path),
             ["empty", "hello", "hello.txt", "subdir", "subdir/goodbye"],
         );
+        let file = |sha1_hash: &str, size| EntryKind::File {
+            size,
+            sha1_hash: sha1_hash.to_owned(),
+        };
         assert_equal(
-            tree.iter().map(|e| e.info.as_ref().map(|i| i.size)),
-            [None, Some(13), Some(13), None, Some(15)],
-        );
-        assert_equal(
-            tree.iter()
-                .map(|e| e.info.as_ref().map(|i| i.sha1_sum.as_str())),
-            [
-                None,
-                Some(HELLO_SHA1),
-                Some(HELLO_SHA1),
-                None,
-                Some(GOODBYE_SHA1),
+            tree.iter().map(|e| &e.kind),
+            &[
+                EntryKind::Directory,
+                file(HELLO_SHA1, 13),
+                file(HELLO_SHA1, 13),
+                EntryKind::Directory,
+                file(GOODBYE_SHA1, 15),
             ],
-        );
-        assert_equal(
-            tree.iter().map(|e| e.local_path.clone().unwrap()),
-            ["empty", "hello", "hello.txt", "subdir", "subdir/goodbye"]
-                .iter()
-                .map(|e| root.path().canonicalize().unwrap().join(e)),
         );
         root.close().unwrap();
     }
@@ -364,50 +347,35 @@ mod tests {
     }
 
     #[test]
-    fn entry_from_list_entry_file() {
-        let le = list_file("a.txt", 42, "deadbeef");
-        let e = Entry::try_from(&le).unwrap();
-        assert_eq!(e.path, "a.txt");
-        assert_eq!(e.local_path, None);
-        let info = e.info.unwrap();
-        assert_eq!(info.size, 42);
-        assert_eq!(info.sha1_sum, "deadbeef");
+    fn entry_from_list_entry() {
+        let file = Entry::try_from(list_file("a.txt", 42, "deadbeef")).unwrap();
+        assert_eq!(file.path, "a.txt");
+        assert_eq!(
+            file.kind,
+            EntryKind::File {
+                size: 42,
+                sha1_hash: "deadbeef".to_owned()
+            }
+        );
+        let dir = Entry::try_from(list_dir("subdir")).unwrap();
+        assert_eq!(dir.path, "subdir");
+        assert_eq!(dir.kind, EntryKind::Directory);
     }
 
     #[test]
-    fn entry_from_list_entry_dir() {
-        let le = list_dir("subdir");
-        let e = Entry::try_from(&le).unwrap();
-        assert_eq!(e.path, "subdir");
-        assert!(e.info.is_none());
-        assert_eq!(e.local_path, None);
-    }
-
-    #[test]
-    fn entry_from_list_entry_file_missing_size_errors() {
-        let mut le = list_file("a.txt", 42, "deadbeef");
-        le.size = None;
-        assert!(Entry::try_from(&le).is_err());
-    }
-
-    #[test]
-    fn entry_from_list_entry_file_missing_sha1_errors() {
-        let mut le = list_file("a.txt", 42, "deadbeef");
-        le.sha1_hash = None;
-        assert!(Entry::try_from(&le).is_err());
-    }
-
-    #[test]
-    fn entry_is_same() {
-        let a = Entry::try_from(&list_file("a", 1, "hash")).unwrap();
-        let b = Entry::try_from(&list_file("a", 1, "hash")).unwrap();
-        let c = Entry::try_from(&list_file("a", 1, "other")).unwrap();
-        let d1 = Entry::try_from(&list_dir("d")).unwrap();
-        let d2 = Entry::try_from(&list_dir("d")).unwrap();
-        assert!(a.is_same(&b));
-        assert!(!a.is_same(&c));
-        assert!(d1.is_same(&d2)); // dir vs dir: both info==None
-        assert!(!a.is_same(&d1)); // file vs dir
+    fn remote_file_without_size_or_hash_is_an_error() {
+        let no_size = ListEntry {
+            size: None,
+            ..list_file("a.txt", 42, "deadbeef")
+        };
+        let no_hash = ListEntry {
+            sha1_hash: None,
+            ..list_file("a.txt", 42, "deadbeef")
+        };
+        for entry in [no_size, no_hash] {
+            let err = Entry::try_from(entry).unwrap_err();
+            assert!(err.to_string().contains(r#""a.txt""#), "{err}");
+        }
     }
 
     #[test]
@@ -418,7 +386,7 @@ mod tests {
             list_file("a.txt", 2, "h2"),
             list_file("dir/inside", 3, "h3"),
         ];
-        let tree = remote_tree(&unsorted).unwrap();
+        let tree = remote_tree(unsorted).unwrap();
         let paths: Vec<_> = tree.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(paths, vec!["a.txt", "dir", "dir/inside", "z.txt"]);
     }

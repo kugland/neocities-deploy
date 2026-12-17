@@ -17,7 +17,8 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use super::print_json;
-use crate::{params::Params, trees};
+use crate::params::Params;
+use crate::trees::{self, EntryKind};
 use anyhow::Result;
 use bytesize::ByteSize;
 use indexmap::IndexMap;
@@ -43,13 +44,12 @@ pub fn list(params: &Params, json: bool) -> Result<()> {
             by_site.insert(name, list);
             continue;
         }
-        for entry in trees::remote_tree(&list)? {
-            let (size, path) = if let Some(info) = entry.info {
-                (format!("{}", ByteSize(info.size)), entry.path)
-            } else {
-                (String::new(), format!("{}/", entry.path))
+        for entry in trees::remote_tree(list)? {
+            let (size, suffix) = match entry.kind {
+                EntryKind::File { size, .. } => (ByteSize(size).to_string(), ""),
+                EntryKind::Directory => (String::new(), "/"),
             };
-            println!("{size:>10}  {path}");
+            println!("{size:>10}  {}{suffix}", entry.path);
         }
     }
     if json {
