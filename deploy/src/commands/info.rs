@@ -22,6 +22,7 @@ use anyhow::Result;
 use indexmap::IndexMap;
 use neocities_client::response::Info;
 
+/// Show information about the site(s).
 pub fn info(params: &Params, json: bool) -> Result<()> {
     let mut by_site = IndexMap::new();
     for (name, site) in params.sites()? {

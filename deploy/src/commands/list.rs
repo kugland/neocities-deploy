@@ -22,6 +22,7 @@ use anyhow::Result;
 use bytesize::ByteSize;
 use indexmap::IndexMap;
 
+/// List files on the site(s).
 pub fn list(params: &Params, json: bool) -> Result<()> {
     let mut by_site = IndexMap::new();
     for (name, site) in params.sites()? {
