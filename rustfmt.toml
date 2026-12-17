@@ -1,6 +1,1 @@
-# Requires nightly rustfmt: `cargo +nightly fmt`.
 max_width = 100
-# Must be >= the width of the copyright notice (77 columns), or rustfmt will
-# reflow it.
-comment_width = 78
-wrap_comments = true
