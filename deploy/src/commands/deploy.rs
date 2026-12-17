@@ -33,113 +33,56 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
+/// The file the server never lets a site delete.
+const INDEX: &str = "index.html";
+
 /// Deploy local files to the site(s).
 pub fn deploy(params: &Params) -> Result<()> {
-    let sites = params.sites()?;
-    if sites.is_empty() {
-        eprintln!("No sites to deploy");
-        return Ok(());
+    let deployed = params.each_site(&params.config()?, "deploy", |name, site, client| {
+        deploy_site(params, name, site, client)
+    })?;
+    if !deployed.is_empty() {
+        log::info!("Deployment complete");
     }
-    for (name, site) in sites {
-        deploy_site(params, &name, &site).or_else(|e| {
-            if params.ignore_errors {
-                log::error!("{e}");
-                Ok(())
-            } else {
-                Err(e)
-            }
-        })?;
-    }
-    log::info!("Deployment complete");
     Ok(())
 }
 
-/// Deploy a single site, stopping at its first error.
+/// Deploy a single site, following its [`plan`], and stopping at its first
+/// error.
 ///
-/// Some files are not uploaded, but are not errors either: files over
-/// [`MAX_UPLOAD_SIZE`], which are never sent, and files the server rejects
-/// (see [`rejection`]). They are reported with a warning, and the deploy goes
-/// on. Since they still exist locally, their remote copies, if any, are left
-/// untouched, except for a remote directory at the same path, which is
-/// deleted before the upload is tried.
-///
-/// Likewise, the server never lets a site delete its `index.html`, so when
-/// the local tree has none, the remote one is left in place with a warning.
-/// If the local `index.html` is a directory, its files are skipped too: the
-/// remote file is in their way.
-fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
+/// Steps the plan skips are reported with a warning, and so are files the
+/// server rejects for their type (see [`rejected_file_type`]). Neither stops
+/// the deploy.
+fn deploy_site(params: &Params, name: &str, site: &Site, client: &Client) -> Result<()> {
     log::info!("Deploying site: {name}");
-    if site.free_account.is_some() {
-        log::warn!(
-            "Site {name}: `free_account` is deprecated and ignored; files the server rejects are \
-             now reported as warnings. You can remove it from the configuration file."
-        );
-    }
-    let client = site.build_client(params.api_url.as_deref())?;
     let local = trees::local_tree(&site.path, !params.no_default_ignores)?;
     let remote = trees::remote_tree(client.list()?)?;
     let mut skipped = Skipped::default();
-    // Path of the remote directory the previous action deleted, if any. A
-    // local file replacing a remote directory is uploaded right after it.
-    let mut deleted_dir: Option<String> = None;
-    // Set once the server refuses to delete `index.html`: the file stays, so
-    // nothing can be uploaded under `index.html/`.
-    let mut index_kept = false;
-    for action in Action::make_strategy(local, remote) {
-        let remote_note = if deleted_dir.take().as_deref() == Some(action.path()) {
-            "the remote directory at its path had already been deleted"
-        } else {
-            "its remote copy, if any, was left untouched"
-        };
-        if index_kept && action.path().starts_with("index.html/") {
-            log::warn!(
-                "Skipping {:?}: the site's index.html file is in its way, and the server can't \
-                 delete it",
-                action.path()
-            );
-            skipped.under_index += 1;
+    // Whether the step before deleted a remote entry. A step that replaces a
+    // remote directory comes right after the step that deletes it, which may
+    // have failed under `--ignore-errors`.
+    let mut deleted = false;
+    for step in plan(local, remote) {
+        let dir_gone = step.replaces_dir() && deleted;
+        deleted = false;
+        if let Step::Skip(entry, reason) = &step {
+            warn_skipped(entry, reason, dir_gone);
+            skipped.count(reason);
             continue;
         }
-        if let Some(size) = action.oversize() {
-            log::warn!(
-                "Skipping {:?}: it is {}, over the server's {} limit; {}",
-                action.path(),
-                ByteSize(size).display().si(),
-                ByteSize(MAX_UPLOAD_SIZE).display().si(),
-                remote_note
-            );
-            skipped.too_large += 1;
-            continue;
-        }
-        match action.apply(&client, Path::new(&site.path)) {
-            Ok(()) => {
-                if let Action::DeleteRemote(entry) = &action
-                    && !entry.is_file()
-                {
-                    deleted_dir = Some(entry.path.clone());
-                }
+        log::info!("Action: {step}");
+        match step.apply(client, &site.path) {
+            Ok(None) => deleted = matches!(step, Step::DeleteRemote(_)),
+            Ok(Some(message)) => {
+                log::warn!(
+                    "Server rejected {:?}: {message}; {}",
+                    step.path(),
+                    remote_note(dir_gone)
+                );
+                skipped.file_type += 1;
             }
-            Err(e) => match rejection(&e) {
-                Some(Rejection::FileType(message)) => {
-                    log::warn!(
-                        "Server rejected {:?}: {}; {}",
-                        action.path(),
-                        message,
-                        remote_note
-                    );
-                    skipped.file_type += 1;
-                }
-                Some(Rejection::IndexDeletion(message)) => {
-                    log::warn!(
-                        "Server refused to delete {:?}: {}; it was left in place",
-                        action.path(),
-                        message
-                    );
-                    index_kept = true;
-                }
-                None if params.ignore_errors => log::error!("{e}"),
-                None => return Err(e),
-            },
+            Err(e) if params.ignore_errors => log::error!("{e}"),
+            Err(e) => return Err(e),
         }
     }
     if let Some(summary) = skipped.summary() {
@@ -148,30 +91,51 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     Ok(())
 }
 
-/// A server refusal that concerns a single action and says nothing about the
-/// rest of the deploy. Each variant holds the server's message.
-#[derive(Debug, PartialEq)]
-enum Rejection<'a> {
-    /// The uploaded file's type is not allowed for the account (most likely
-    /// a free account, or a supporter plan that lapsed).
-    FileType(&'a str),
-    /// The action tried to delete the site's `index.html`, which the server
-    /// never allows.
-    IndexDeletion(&'a str),
+/// What became of the remote copy of a file that was not uploaded, given
+/// whether the remote directory at its path was deleted.
+fn remote_note(dir_gone: bool) -> &'static str {
+    if dir_gone {
+        "the remote directory at its path had already been deleted"
+    } else {
+        "its remote copy, if any, was left untouched"
+    }
 }
 
-/// If the error is a [`Rejection`], return it.
+/// Log a warning for an entry the plan skips. `dir_gone` tells whether the
+/// remote directory at its path was deleted.
+fn warn_skipped(entry: &Entry, reason: &SkipReason, dir_gone: bool) {
+    let path = &entry.path;
+    match reason {
+        SkipReason::TooLarge { size, .. } => log::warn!(
+            "Skipping {path:?}: it is {}, over the server's {} limit; {}",
+            ByteSize(*size).display().si(),
+            ByteSize(MAX_UPLOAD_SIZE).display().si(),
+            remote_note(dir_gone)
+        ),
+        SkipReason::UnderIndex => log::warn!(
+            "Skipping {path:?}: the site's {INDEX} file is in its way, and the server can't \
+             delete it"
+        ),
+        SkipReason::IndexUndeletable => log::warn!(
+            "Not deleting {path:?}: the server never lets a site delete its {INDEX}; it was left \
+             in place"
+        ),
+    }
+}
+
+/// If the server rejected an upload because the account can't host the
+/// file's type (most likely a free account, or a supporter plan that
+/// lapsed), return the server's message.
 ///
-/// Files over the size limit are never sent (see [`Action::oversize`]), so a
-/// [`ErrorKind::TooLarge`] means the site is out of space, which stops the
-/// deploy.
-fn rejection(error: &anyhow::Error) -> Option<Rejection<'_>> {
-    match error.downcast_ref::<neocities_client::Error>()? {
-        neocities_client::Error::Api { kind, message } => match kind {
-            ErrorKind::InvalidFileType => Some(Rejection::FileType(message)),
-            ErrorKind::CannotDeleteIndex => Some(Rejection::IndexDeletion(message)),
-            _ => None,
-        },
+/// Such a rejection concerns that file only. Other errors stop the deploy:
+/// files over the size limit are never sent (see [`plan`]), so
+/// [`ErrorKind::TooLarge`], for instance, means the site is out of space.
+fn rejected_file_type(error: &neocities_client::Error) -> Option<&str> {
+    match error {
+        neocities_client::Error::Api {
+            kind: ErrorKind::InvalidFileType,
+            message,
+        } => Some(message),
         _ => None,
     }
 }
@@ -190,6 +154,15 @@ struct Skipped {
 }
 
 impl Skipped {
+    /// Count a step the plan skipped, if it skipped an upload.
+    fn count(&mut self, reason: &SkipReason) {
+        match reason {
+            SkipReason::TooLarge { .. } => self.too_large += 1,
+            SkipReason::UnderIndex => self.under_index += 1,
+            SkipReason::IndexUndeletable => {}
+        }
+    }
+
     /// Describe the skipped files, or return `None` if there were none.
     fn summary(&self) -> Option<String> {
         let files = |n: usize| {
@@ -210,7 +183,7 @@ impl Skipped {
         }
         if self.under_index > 0 {
             parts.push(format!(
-                "{} under index.html, which the server can't delete",
+                "{} under {INDEX}, which the server can't delete",
                 files(self.under_index)
             ));
         }
@@ -218,116 +191,186 @@ impl Skipped {
     }
 }
 
+/// One step of a deploy [`plan`].
 #[derive(Clone, Debug, PartialEq, Display)]
-/// Actions to deploy the local tree to the site.
-pub enum Action {
-    /// Upload a file to the remote entry.
-    #[display("upload {0.path}")]
-    Upload(Entry),
+enum Step {
+    /// Upload a local file.
+    #[display("upload {entry.path}")]
+    Upload {
+        /// The local file.
+        entry: Entry,
+        /// Whether the step before deletes the remote directory at the
+        /// file's path.
+        replaces_dir: bool,
+    },
     /// Delete a remote entry.
     #[display("delete remote {0.path}")]
     DeleteRemote(Entry),
+    /// Leave an entry as it is, though local and remote differ.
+    #[display("skip {0.path}")]
+    Skip(Entry, SkipReason),
 }
 
-impl Action {
-    /// Path of the entry the action applies to.
+/// Why a [`Step::Skip`] leaves an entry as it is.
+#[derive(Clone, Debug, PartialEq)]
+enum SkipReason {
+    /// The local file is over [`MAX_UPLOAD_SIZE`], so it is not uploaded.
+    ///
+    /// The server would reject it only after receiving all of it, and with
+    /// an error it also uses for a site that is out of space.
+    TooLarge {
+        /// Size of the file, in bytes.
+        size: u64,
+        /// Whether the step before deletes the remote directory at the
+        /// file's path.
+        replaces_dir: bool,
+    },
+    /// The local file is under a local `index.html` directory, but the
+    /// remote `index.html` file, which can't be deleted, is in its way.
+    UnderIndex,
+    /// The remote entry is the site's `index.html`, which the server never
+    /// lets a site delete.
+    IndexUndeletable,
+}
+
+impl Step {
+    /// Path of the entry the step applies to.
     fn path(&self) -> &str {
         match self {
-            Action::Upload(entry) | Action::DeleteRemote(entry) => &entry.path,
+            Step::Upload { entry, .. } | Step::DeleteRemote(entry) | Step::Skip(entry, _) => {
+                &entry.path
+            }
         }
     }
 
-    /// If the action uploads a file over [`MAX_UPLOAD_SIZE`], return its
-    /// size.
-    ///
-    /// The server would reject such a file only after receiving all of it,
-    /// and with an error it also uses for a site that is out of space.
-    fn oversize(&self) -> Option<u64> {
-        match self {
-            Action::Upload(Entry {
-                kind: EntryKind::File { size, .. },
+    /// Whether the step before deletes the remote directory at this step's
+    /// path.
+    fn replaces_dir(&self) -> bool {
+        matches!(
+            self,
+            Step::Upload {
+                replaces_dir: true,
                 ..
-            }) if *size > MAX_UPLOAD_SIZE => Some(*size),
-            _ => None,
-        }
+            } | Step::Skip(
+                _,
+                SkipReason::TooLarge {
+                    replaces_dir: true,
+                    ..
+                }
+            )
+        )
     }
 
-    /// Apply the action to the client, reading uploads from the local tree
+    /// Apply the step with the client, reading uploads from the local tree
     /// at `root`.
-    fn apply(&self, client: &Client, root: &Path) -> Result<()> {
-        log::info!("Action: {self}");
-        match self {
-            Action::Upload(entry) => {
+    ///
+    /// If the server rejects the file for its type, the server's message is
+    /// returned (see [`rejected_file_type`]). A [`Step::Skip`] does nothing.
+    fn apply(&self, client: &Client, root: &Path) -> Result<Option<String>> {
+        let result = match self {
+            Step::Upload { entry, .. } => {
                 let file = fs::read(root.join(&entry.path))?;
-                client.upload(&[(&entry.path, &file)])?;
-                Ok(())
+                client.upload(&[(&entry.path, &file)])
             }
-            Action::DeleteRemote(entry) => {
-                client.delete(&[&entry.path])?;
-                Ok(())
-            }
+            Step::DeleteRemote(entry) => client.delete(&[&entry.path]),
+            Step::Skip(..) => Ok(()),
+        };
+        match result {
+            Ok(()) => Ok(None),
+            Err(e) => match rejected_file_type(&e) {
+                Some(message) => Ok(Some(message.to_owned())),
+                None => Err(e.into()),
+            },
         }
     }
+}
 
-    /// Compare two file trees and create a strategy to deploy them.
-    ///
-    /// **Note:** This function assumes that the two trees are sorted by path.
-    /// Both `local_tree` and `remote_tree` return sorted trees, so this
-    /// should be a safe assumption.
-    fn make_strategy(local: Vec<Entry>, remote: Vec<Entry>) -> Vec<Action> {
-        use Action::{DeleteRemote, Upload};
+/// Compare the local and remote trees, and plan the steps that make the
+/// remote tree match the local one.
+///
+/// Deleting a remote directory deletes everything under it, so the entries
+/// under it are not deleted again. A local file that replaces a remote
+/// directory is uploaded right after the directory is deleted.
+///
+/// Some differences are skipped instead (see [`SkipReason`]): files over
+/// [`MAX_UPLOAD_SIZE`], and the site's `index.html`, which the server never
+/// lets a site delete, along with, if it is a directory locally, the files
+/// under it. The remote copies of the skipped files, if any, are left
+/// untouched, except for a remote directory at the same path, which is
+/// still deleted.
+///
+/// **Note:** This function assumes that the two trees are sorted by path.
+/// Both `local_tree` and `remote_tree` return sorted trees, so this should
+/// be a safe assumption.
+fn plan(local: Vec<Entry>, remote: Vec<Entry>) -> Vec<Step> {
+    // Remote directories already planned for deletion.
+    let mut deleted_dirs = HashSet::new();
+    // Whether the remote `index.html` stays though the local one is not a
+    // file, in which case nothing can be uploaded under `index.html/`.
+    let mut index_kept = false;
+    let mut steps = Vec::new();
+    for pair in local
+        .into_iter()
+        .merge_join_by(remote, |a, b| a.path.cmp(&b.path))
+    {
+        let (upload, delete) = match pair {
+            // Local is a file, remote has no entry: upload. A local
+            // directory needs nothing: its files are uploaded.
+            Left(l) => (l.is_file().then_some(l), None),
+            // Local has no entry: delete remote.
+            Right(r) => (None, Some(r)),
+            Both(l, r) => match (l.is_file(), r.is_file()) {
+                // Local is a directory, remote is a file: delete remote.
+                (false, true) => (None, Some(r)),
+                // Local is a file, remote is a directory: delete remote,
+                // upload.
+                (true, false) => (Some(l), Some(r)),
+                // Both are files, but different: upload.
+                (true, true) if l.kind != r.kind => (Some(l), None),
+                // Otherwise, do nothing.
+                _ => (None, None),
+            },
+        };
 
-        // Remote directories already marked for deletion.
-        let mut deleted_dirs = HashSet::new();
-        local
-            .into_iter()
-            .merge_join_by(remote, |a, b| a.path.cmp(&b.path))
-            .flat_map(|pair| match pair {
-                // Local is a file, remote has no entry: upload.
-                Left(l) if l.is_file() => vec![Upload(l)],
-                // Local is a directory, remote has no entry: do nothing.
-                Left(_) => vec![],
-                // Local has no entry, remote is either a file or a directory:
-                // delete remote.
-                Right(r) => vec![DeleteRemote(r)],
-                // Now for the cases where we have both local and remote
-                // entries:
-                Both(l, r) => match (l.is_file(), r.is_file(), l.kind == r.kind) {
-                    // Remote is a file, local is a directory: delete remote.
-                    (false, true, _) => vec![DeleteRemote(r)],
-                    // Local is a file, remote is a directory: delete remote,
-                    // upload.
-                    (true, false, _) => vec![DeleteRemote(r), Upload(l)],
-                    // Both are files, but different: upload.
-                    (true, true, false) => vec![Upload(l)],
-                    // Otherwise, do nothing.
-                    _ => vec![],
+        let mut replaces_dir = false;
+        if let Some(r) = delete {
+            // Entries under a deleted directory are already gone. They don't
+            // always come right after it: siblings such as `a-b` and `a.txt`
+            // sort between `a` and `a/…`.
+            let under_deleted_dir = r
+                .path
+                .match_indices('/')
+                .any(|(i, _)| deleted_dirs.contains(&r.path[..i]));
+            if r.path == INDEX {
+                index_kept = true;
+                steps.push(Step::Skip(r, SkipReason::IndexUndeletable));
+            } else if !under_deleted_dir {
+                if !r.is_file() {
+                    deleted_dirs.insert(r.path.clone());
+                    replaces_dir = true;
+                }
+                steps.push(Step::DeleteRemote(r));
+            }
+        }
+
+        if let Some(l) = upload {
+            let under_index = l
+                .path
+                .strip_prefix(INDEX)
+                .is_some_and(|rest| rest.starts_with('/'));
+            steps.push(match l.kind {
+                _ if index_kept && under_index => Step::Skip(l, SkipReason::UnderIndex),
+                EntryKind::File { size, .. } if size > MAX_UPLOAD_SIZE => {
+                    Step::Skip(l, SkipReason::TooLarge { size, replaces_dir })
+                }
+                _ => Step::Upload {
+                    entry: l,
+                    replaces_dir,
                 },
-            })
-            .filter(|action| {
-                // After the deletion of a directory, skip the deletion of
-                // anything under it; otherwise, we would get errors because
-                // those entries would already be gone when we try to delete
-                // them. They don't always come right after the directory:
-                // siblings such as `a-b` and `a.txt` sort between `a` and
-                // `a/…`.
-                let DeleteRemote(entry) = action else {
-                    return true;
-                };
-                let under_deleted_dir = entry
-                    .path
-                    .match_indices('/')
-                    .any(|(i, _)| deleted_dirs.contains(&entry.path[..i]));
-                if under_deleted_dir {
-                    return false;
-                }
-                if !entry.is_file() {
-                    deleted_dirs.insert(entry.path.clone());
-                }
-                true
-            })
-            .collect()
+            });
+        }
     }
+    steps
 }
 
 #[cfg(test)]
@@ -355,81 +398,84 @@ mod tests {
         }
     }
 
-    #[test]
-    fn strategy_local_only_file() {
-        let local = vec![file("a.txt", "h1")];
-        assert_eq!(
-            Action::make_strategy(local.clone(), vec![]),
-            vec![Action::Upload(local[0].clone())]
-        );
+    fn upload(entry: &Entry) -> Step {
+        Step::Upload {
+            entry: entry.clone(),
+            replaces_dir: false,
+        }
+    }
+
+    fn delete(entry: &Entry) -> Step {
+        Step::DeleteRemote(entry.clone())
+    }
+
+    fn skip(entry: &Entry, reason: SkipReason) -> Step {
+        Step::Skip(entry.clone(), reason)
     }
 
     #[test]
-    fn strategy_local_only_dir_does_nothing() {
+    fn plan_local_only_file() {
+        let local = vec![file("a.txt", "h1")];
+        assert_eq!(plan(local.clone(), vec![]), vec![upload(&local[0])]);
+    }
+
+    #[test]
+    fn plan_local_only_dir_does_nothing() {
         let local = vec![dir("subdir")];
-        assert_eq!(Action::make_strategy(local, vec![]), vec![]);
+        assert_eq!(plan(local, vec![]), vec![]);
     }
 
     #[test]
-    fn strategy_remote_only_file() {
+    fn plan_remote_only_file() {
         let remote = vec![file("a.txt", "h1")];
-        assert_eq!(
-            Action::make_strategy(vec![], remote.clone()),
-            vec![Action::DeleteRemote(remote[0].clone())]
-        );
+        assert_eq!(plan(vec![], remote.clone()), vec![delete(&remote[0])]);
     }
 
     #[test]
-    fn strategy_remote_only_dir() {
+    fn plan_remote_only_dir() {
         let remote = vec![dir("subdir")];
-        assert_eq!(
-            Action::make_strategy(vec![], remote.clone()),
-            vec![Action::DeleteRemote(remote[0].clone())]
-        );
+        assert_eq!(plan(vec![], remote.clone()), vec![delete(&remote[0])]);
     }
 
     #[test]
-    fn strategy_same_file_no_action() {
+    fn plan_same_file_no_action() {
         let local = vec![file("a.txt", "h1")];
         let remote = vec![file("a.txt", "h1")];
-        assert_eq!(Action::make_strategy(local, remote), vec![]);
+        assert_eq!(plan(local, remote), vec![]);
     }
 
     #[test]
-    fn strategy_diff_file_uploads() {
+    fn plan_diff_file_uploads() {
         let local = vec![file("a.txt", "h1")];
         let remote = vec![file("a.txt", "h2")];
-        assert_eq!(
-            Action::make_strategy(local.clone(), remote),
-            vec![Action::Upload(local[0].clone())]
-        );
+        assert_eq!(plan(local.clone(), remote), vec![upload(&local[0])]);
     }
 
     #[test]
-    fn strategy_local_file_remote_dir() {
+    fn plan_local_file_remote_dir_replaces_it() {
         let local = vec![file("x", "h1")];
         let remote = vec![dir("x")];
         assert_eq!(
-            Action::make_strategy(local.clone(), remote.clone()),
+            plan(local.clone(), remote.clone()),
             vec![
-                Action::DeleteRemote(remote[0].clone()),
-                Action::Upload(local[0].clone()),
+                delete(&remote[0]),
+                Step::Upload {
+                    entry: local[0].clone(),
+                    replaces_dir: true,
+                },
             ]
         );
     }
 
     #[test]
-    fn strategy_local_dir_remote_file() {
+    fn plan_local_dir_remote_file() {
         let local = vec![dir("x")];
         let remote = vec![file("x", "h1")];
-        assert_eq!(
-            Action::make_strategy(local, remote.clone()),
-            vec![Action::DeleteRemote(remote[0].clone())]
-        );
+        assert_eq!(plan(local, remote.clone()), vec![delete(&remote[0])]);
     }
 
     #[test]
-    fn strategy_dedup_children_of_deleted_dir() {
+    fn plan_dedup_children_of_deleted_dir() {
         let remote = vec![
             dir("subdir"),
             file("subdir/a.txt", "h1"),
@@ -437,27 +483,21 @@ mod tests {
         ];
         // Local empty: subdir, subdir/a.txt, subdir/nested/b.txt all marked
         // for deletion, but only the parent delete should remain.
-        assert_eq!(
-            Action::make_strategy(vec![], remote.clone()),
-            vec![Action::DeleteRemote(remote[0].clone())]
-        );
+        assert_eq!(plan(vec![], remote.clone()), vec![delete(&remote[0])]);
     }
 
     #[test]
-    fn strategy_dedup_only_when_real_child_path() {
+    fn plan_dedup_only_when_real_child_path() {
         // "foo" then "foobar" — NOT a child, must not be suppressed.
         let remote = vec![dir("foo"), file("foobar", "h1")];
         assert_eq!(
-            Action::make_strategy(vec![], remote.clone()),
-            vec![
-                Action::DeleteRemote(remote[0].clone()),
-                Action::DeleteRemote(remote[1].clone()),
-            ]
+            plan(vec![], remote.clone()),
+            vec![delete(&remote[0]), delete(&remote[1])]
         );
     }
 
     #[test]
-    fn strategy_dedup_children_sorted_after_a_sibling() {
+    fn plan_dedup_children_sorted_after_a_sibling() {
         // '-' and '.' sort before '/', so siblings of a deleted directory can
         // come between it and its children. Deleting a child that is already
         // gone fails with `missing_files` and aborts the deploy.
@@ -470,30 +510,29 @@ mod tests {
             file("a/d/e", "h4"),
         ];
         assert_eq!(
-            Action::make_strategy(vec![], remote.clone()),
-            vec![
-                Action::DeleteRemote(remote[0].clone()),
-                Action::DeleteRemote(remote[1].clone()),
-                Action::DeleteRemote(remote[2].clone()),
-            ]
+            plan(vec![], remote.clone()),
+            vec![delete(&remote[0]), delete(&remote[1]), delete(&remote[2])]
         );
     }
 
     #[test]
-    fn strategy_dedup_children_of_dir_replaced_by_local_file() {
+    fn plan_dedup_children_of_dir_replaced_by_local_file() {
         let local = vec![file("x", "h1")];
         let remote = vec![dir("x"), file("x/y", "h2")];
         assert_eq!(
-            Action::make_strategy(local.clone(), remote.clone()),
+            plan(local.clone(), remote.clone()),
             vec![
-                Action::DeleteRemote(remote[0].clone()),
-                Action::Upload(local[0].clone()),
+                delete(&remote[0]),
+                Step::Upload {
+                    entry: local[0].clone(),
+                    replaces_dir: true,
+                },
             ]
         );
     }
 
     #[test]
-    fn strategy_mixed() {
+    fn plan_mixed() {
         let local = vec![
             file("keep.txt", "h_keep"),
             file("modified.txt", "h_new"),
@@ -510,16 +549,108 @@ mod tests {
             file("shared_dir/inside.txt", "h_inside"),
         ];
         let expected = vec![
-            Action::DeleteRemote(remote[0].clone()), // gone_dir; orphan child suppressed
-            Action::Upload(local[1].clone()),        // modified.txt
-            Action::Upload(local[2].clone()),        // new.txt
+            delete(&remote[0]), // gone_dir; orphan child suppressed
+            upload(&local[1]),  // modified.txt
+            upload(&local[2]),  // new.txt
         ];
-        assert_eq!(Action::make_strategy(local, remote), expected);
+        assert_eq!(plan(local, remote), expected);
+    }
+
+    #[test]
+    fn plan_skips_files_over_the_size_limit() {
+        let limit = MAX_UPLOAD_SIZE;
+        let local = vec![
+            sized_file("big.bin", limit + 1, "h1"),
+            // The server accepts exactly the limit.
+            sized_file("edge.bin", limit, "h2"),
+        ];
+        // Its remote copy stays, though it is outdated.
+        let remote = vec![file("big.bin", "h0")];
+        assert_eq!(
+            plan(local.clone(), remote),
+            vec![
+                skip(
+                    &local[0],
+                    SkipReason::TooLarge {
+                        size: limit + 1,
+                        replaces_dir: false,
+                    }
+                ),
+                upload(&local[1]),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_still_deletes_a_remote_dir_replaced_by_a_file_over_the_size_limit() {
+        let local = vec![sized_file("x", MAX_UPLOAD_SIZE + 1, "h1")];
+        let remote = vec![dir("x")];
+        assert_eq!(
+            plan(local.clone(), remote.clone()),
+            vec![
+                delete(&remote[0]),
+                skip(
+                    &local[0],
+                    SkipReason::TooLarge {
+                        size: MAX_UPLOAD_SIZE + 1,
+                        replaces_dir: true,
+                    }
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_never_deletes_the_index() {
+        let remote = vec![file("index.html", "h1"), file("not_found.html", "h2")];
+        assert_eq!(
+            plan(vec![], remote.clone()),
+            vec![
+                skip(&remote[0], SkipReason::IndexUndeletable),
+                delete(&remote[1]),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_skips_uploads_under_a_kept_index() {
+        let local = vec![
+            dir("index.html"),
+            file("index.html/a.html", "h1"),
+            file("index.html2", "h2"),
+            file("zz.html", "h3"),
+        ];
+        let remote = vec![file("index.html", "h0")];
+        assert_eq!(
+            plan(local.clone(), remote.clone()),
+            vec![
+                skip(&remote[0], SkipReason::IndexUndeletable),
+                skip(&local[1], SkipReason::UnderIndex),
+                upload(&local[2]),
+                upload(&local[3]),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_uploads_under_a_local_index_dir_with_no_remote_index() {
+        let local = vec![dir("index.html"), file("index.html/a.html", "h1")];
+        assert_eq!(plan(local.clone(), vec![]), vec![upload(&local[1])]);
+    }
+
+    #[test]
+    fn plan_deletes_index_html_files_below_the_root() {
+        let remote = vec![dir("sub"), file("sub/index.html", "h1")];
+        assert_eq!(plan(vec![], remote.clone()), vec![delete(&remote[0])]);
+        let remote = vec![file("sub/index.html", "h1")];
+        assert_eq!(plan(vec![], remote.clone()), vec![delete(&remote[0])]);
     }
 
     #[test]
     fn skipped_summary() {
         let mut s = Skipped::default();
+        assert_eq!(s.summary(), None);
+        s.count(&SkipReason::IndexUndeletable);
         assert_eq!(s.summary(), None);
         s.file_type = 1;
         assert_eq!(
@@ -527,12 +658,19 @@ mod tests {
             "1 file whose type free accounts can't host"
         );
         s.file_type = 2;
-        s.too_large = 2;
+        s.count(&SkipReason::TooLarge {
+            size: 0,
+            replaces_dir: false,
+        });
+        s.count(&SkipReason::TooLarge {
+            size: 0,
+            replaces_dir: true,
+        });
         assert_eq!(
             s.summary().unwrap(),
             "2 files whose types free accounts can't host, 2 files over the size limit"
         );
-        s.under_index = 1;
+        s.count(&SkipReason::UnderIndex);
         assert!(
             s.summary()
                 .unwrap()
@@ -541,34 +679,19 @@ mod tests {
     }
 
     #[test]
-    fn rejection_only_for_single_action_refusals() {
-        let api = |kind| {
-            anyhow::Error::from(neocities_client::Error::Api {
-                message: "msg".to_owned(),
-                kind,
-            })
+    fn rejected_file_type_only_for_invalid_file_type() {
+        let api = |kind| neocities_client::Error::Api {
+            message: "msg".to_owned(),
+            kind,
         };
         assert_eq!(
-            rejection(&api(ErrorKind::InvalidFileType)),
-            Some(Rejection::FileType("msg"))
-        );
-        assert_eq!(
-            rejection(&api(ErrorKind::CannotDeleteIndex)),
-            Some(Rejection::IndexDeletion("msg"))
+            rejected_file_type(&api(ErrorKind::InvalidFileType)),
+            Some("msg")
         );
         // Out of space: every later upload would fail too.
-        assert!(rejection(&api(ErrorKind::TooLarge)).is_none());
-        assert!(rejection(&api(ErrorKind::InvalidAuth)).is_none());
-        assert!(rejection(&anyhow::anyhow!("io error")).is_none());
-    }
-
-    #[test]
-    fn oversize_only_for_uploads_over_the_limit() {
-        let sized = |size| sized_file("big.bin", size, "h");
-        let limit = MAX_UPLOAD_SIZE;
-        assert_eq!(Action::Upload(sized(limit + 1)).oversize(), Some(limit + 1));
-        // The server accepts exactly the limit.
-        assert_eq!(Action::Upload(sized(limit)).oversize(), None);
-        assert_eq!(Action::DeleteRemote(sized(limit + 1)).oversize(), None);
+        assert_eq!(rejected_file_type(&api(ErrorKind::TooLarge)), None);
+        assert_eq!(rejected_file_type(&api(ErrorKind::InvalidAuth)), None);
+        let status = neocities_client::Error::Status { code: 500 };
+        assert_eq!(rejected_file_type(&status), None);
     }
 }

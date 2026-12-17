@@ -306,7 +306,7 @@ fn test_deploy_no_sites() {
     cmd.arg("deploy").arg("--config").arg(f.path());
     cmd.assert()
         .success()
-        .stderr(predicates::str::contains("No sites to deploy"));
+        .stderr(predicates::str::contains("No sites to deploy."));
 }
 
 /// A `/list` response body with the given `(path, sha1)` file entries.
@@ -496,6 +496,61 @@ fn test_deploy_warns_when_a_rejected_file_replaced_a_remote_directory() {
 }
 
 #[test]
+fn test_deploy_warns_when_a_rejected_file_failed_to_replace_a_remote_directory() {
+    // As above, but deleting the directory fails, and --ignore-errors goes
+    // on to the upload: the directory is still there, so the warning must
+    // not claim it was deleted.
+    let local = tempfile::tempdir().unwrap();
+    fs::write(local.path().join("docs"), b"binary file\n").unwrap();
+
+    let mut server = Server::new();
+    let _list = server
+        .mock("GET", "/list")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(
+            r#"{"result":"success","files":[
+                { "path": "docs", "is_directory": true,
+                  "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+                  "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000" }
+            ]}"#,
+        )
+        .create();
+    let delete_dir = server
+        .mock("POST", "/delete")
+        .with_status(500)
+        .expect(1)
+        .create();
+    let upload = server
+        .mock("POST", "/upload")
+        .with_status(400)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"error","error_type":"invalid_file_type","message":"bad type"}"#)
+        .expect(1)
+        .create();
+
+    let config = common::config_file("apikeyvalue", local.path());
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("--ignore-errors")
+        .arg("deploy")
+        .arg("--config")
+        .arg(config.path());
+    let output = cmd.assert().success().get_output().clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    delete_dir.assert();
+    upload.assert();
+    assert!(
+        stderr.contains(
+            "Server rejected \"docs\": bad type; its remote copy, if any, was left untouched"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn test_deploy_deprecated_free_account_key_is_ignored_and_warned() {
     // `free_account = true` used to hide `.exe` files; now every file is
     // offered to the server.
@@ -540,9 +595,9 @@ fn test_deploy_deprecated_free_account_key_is_ignored_and_warned() {
 
 #[test]
 fn test_deploy_without_local_index_keeps_remote_index_and_goes_on() {
-    // The server refuses to delete `index.html`. The deploy must warn and go
-    // on to the actions after it (`not_found.html` sorts after it), and
-    // succeed even without --ignore-errors.
+    // The server never lets a site delete `index.html`. The deploy must warn
+    // and go on to the actions after it (`not_found.html` sorts after it),
+    // and succeed even without --ignore-errors.
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("page.html"), b"page\n").unwrap();
 
@@ -556,19 +611,14 @@ fn test_deploy_without_local_index_keeps_remote_index_and_goes_on() {
             ("not_found.html", "000000000000000000000000000000000000404f"),
         ]))
         .create();
+    // The server never lets a site delete it, so it isn't even asked.
     let delete_index = server
         .mock("POST", "/delete")
         .match_body(Matcher::UrlEncoded(
             "filenames[]".to_owned(),
             "index.html".to_owned(),
         ))
-        .with_status(400)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            r#"{"result":"error","error_type":"cannot_delete_index",
-                "message":"you cannot delete your index.html file, canceled deleting"}"#,
-        )
-        .expect(1)
+        .expect(0)
         .create();
     let delete_not_found = server
         .mock("POST", "/delete")
@@ -606,8 +656,8 @@ fn test_deploy_without_local_index_keeps_remote_index_and_goes_on() {
     upload_page.assert();
     assert!(
         stderr.contains(
-            "Server refused to delete \"index.html\": you cannot delete your index.html file, \
-             canceled deleting; it was left in place"
+            "Not deleting \"index.html\": the server never lets a site delete its index.html; \
+             it was left in place"
         ),
         "{stderr}"
     );
@@ -618,7 +668,7 @@ fn test_deploy_without_local_index_keeps_remote_index_and_goes_on() {
 #[test]
 fn test_deploy_skips_uploads_under_a_kept_index() {
     // Locally `index.html` is a directory; remotely it is a file, which the
-    // server refuses to delete. Nothing can then be stored under
+    // server never lets a site delete. Nothing can then be stored under
     // `index.html/`, so those uploads must be skipped, not sent, and the
     // deploy must go on and succeed.
     let local = tempfile::tempdir().unwrap();
@@ -640,19 +690,14 @@ fn test_deploy_skips_uploads_under_a_kept_index() {
             "00000000000000000000000000000000000001de",
         )]))
         .create();
+    // The server never lets a site delete it, so it isn't even asked.
     let delete_index = server
         .mock("POST", "/delete")
         .match_body(Matcher::UrlEncoded(
             "filenames[]".to_owned(),
             "index.html".to_owned(),
         ))
-        .with_status(400)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            r#"{"result":"error","error_type":"cannot_delete_index",
-                "message":"you cannot delete your index.html file, canceled deleting"}"#,
-        )
-        .expect(1)
+        .expect(0)
         .create();
     let upload_under_index = server
         .mock("POST", "/upload")

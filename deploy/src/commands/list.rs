@@ -21,39 +21,34 @@ use crate::params::Params;
 use crate::trees::{self, EntryKind};
 use anyhow::Result;
 use bytesize::ByteSize;
-use indexmap::IndexMap;
+use neocities_client::response::ListEntry;
 
 /// List files on the site(s).
 pub fn list(params: &Params, json: bool) -> Result<()> {
-    let mut by_site = IndexMap::new();
-    for (name, site) in params.sites()? {
-        if !json {
-            println!("Listing site {name}");
-        }
-        let client = site.build_client(params.api_url.as_deref())?;
-        let mut list = match client.list() {
-            Ok(list) => list,
-            Err(e) if params.ignore_errors => {
-                log::error!("{e}");
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        if json {
-            list.sort_by(|a, b| a.path.cmp(&b.path));
-            by_site.insert(name, list);
-            continue;
-        }
-        for entry in trees::remote_tree(list)? {
-            let (size, suffix) = match entry.kind {
-                EntryKind::File { size, .. } => (ByteSize(size).to_string(), ""),
-                EntryKind::Directory => (String::new(), "/"),
-            };
-            println!("{size:>10}  {}{suffix}", entry.path);
-        }
-    }
+    let config = params.config()?;
     if json {
-        print_json(&by_site)?;
+        let by_site = params.each_site(&config, "list", |_, _, client| {
+            let mut list = client.list()?;
+            list.sort_by(|a, b| a.path.cmp(&b.path));
+            Ok(list)
+        })?;
+        return print_json(&by_site);
+    }
+    params.each_site(&config, "list", |name, _, client| {
+        println!("Listing site {name}");
+        print_list(client.list()?)
+    })?;
+    Ok(())
+}
+
+/// Print a site's files and directories, one per line, sorted by path.
+fn print_list(list: Vec<ListEntry>) -> Result<()> {
+    for entry in trees::remote_tree(list)? {
+        let (size, suffix) = match entry.kind {
+            EntryKind::File { size, .. } => (ByteSize(size).to_string(), ""),
+            EntryKind::Directory => (String::new(), "/"),
+        };
+        println!("{size:>10}  {}{suffix}", entry.path);
     }
     Ok(())
 }

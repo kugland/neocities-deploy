@@ -148,15 +148,12 @@ fn deploy_without_index_keeps_remote_index() {
     let out = deploy(&site, root.path());
     assert_success(&out);
 
-    // The default files that sort after `index.html` are gone too, so the
-    // refused deletion didn't stop the deploy.
+    // The default files that sort after `index.html` are gone too, so
+    // keeping it didn't stop the deploy.
     let expected: BTreeSet<String> = ["index.html", "page.html"].map(String::from).into();
     assert_eq!(remote_paths(&site.client()), expected);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("Server refused to delete \"index.html\""),
-        "{stderr}"
-    );
+    assert!(stderr.contains("Not deleting \"index.html\""), "{stderr}");
 }
 
 #[test]
