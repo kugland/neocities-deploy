@@ -75,9 +75,13 @@ pub struct ListEntry {
     pub sha1_hash: Option<String>,
 }
 
-/// Extract a struct representing the API’s response from a HTTP response.
+/// Turn the outcome of an API request into the value of the response's
+/// `field`, logging any error at debug level.
 #[allow(clippy::result_large_err)]
-pub(crate) fn parse_response<T>(field: &'static str, mut res: Response<Body>) -> Result<T>
+pub(crate) fn parse_response<T>(
+    field: &'static str,
+    response: std::result::Result<Response<Body>, ureq::Error>,
+) -> Result<T>
 where
     T: serde::de::DeserializeOwned,
 {
@@ -95,6 +99,9 @@ where
             message: Option<String>,
         },
     }
+
+    let log_error = |e: &Error| log::debug!("{e}");
+    let mut res = response.map_err(Error::from).inspect_err(log_error)?;
 
     // Save these for later.
     let status = res.status().as_u16();
@@ -147,6 +154,7 @@ where
                 err
             }
         })
+        .inspect_err(log_error)
 }
 
 #[cfg(test)]
@@ -181,7 +189,7 @@ mod tests {
                 }
             "#,
         );
-        let foo = parse_response::<Foobar>("foobar", res).unwrap();
+        let foo = parse_response::<Foobar>("foobar", Ok(res)).unwrap();
         assert_eq!(foo.foo, "qux");
         assert_eq!(foo.bar, "baz");
     }
@@ -201,7 +209,7 @@ mod tests {
                 }
             "#,
         );
-        let err = parse_response::<String>("foobar", res).unwrap_err();
+        let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
         assert!(matches!(
             err,
             Error::Api {
@@ -216,7 +224,7 @@ mod tests {
         // Here we should get an `Error::Json`, since the response is not a
         // valid JSON object, and the status code is not 4xx or 5xx.
         let res = make_response(200, "not json");
-        let err = parse_response::<String>("foobar", res).unwrap_err();
+        let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
         assert!(matches!(err, Error::Json { .. }));
     }
 
@@ -226,7 +234,7 @@ mod tests {
         // `ErrorKind::Status`, since the response is not a valid JSON object,
         // and the status code is 4xx or 5xx.
         let res = make_response(401, "not json");
-        let err = parse_response::<String>("foobar", res).unwrap_err();
+        let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
         let Error::Api { message, kind } = err else {
             panic!("Expected an Error::Api {{ .. }}, got {err:?}");
         };
@@ -239,7 +247,7 @@ mod tests {
         // No "result" field at all → JSON deserialization of OuterResponse
         // fails.
         let res = make_response(200, r#"{ "foobar": "baz" }"#);
-        let err = parse_response::<String>("foobar", res).unwrap_err();
+        let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
         assert!(matches!(err, Error::Json { .. }));
     }
 
@@ -247,7 +255,7 @@ mod tests {
     fn parse_missing_inner_field() {
         // result=success but the requested field is absent.
         let res = make_response(200, r#"{ "result": "success", "other_field": "hello" }"#);
-        let err = parse_response::<String>("foobar", res).unwrap_err();
+        let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
         assert!(matches!(err, Error::Json { .. }));
     }
 
@@ -256,7 +264,7 @@ mod tests {
         // result=error but neither error_type nor message present →
         // kind=Unknown, default msg.
         let res = make_response(200, r#"{ "result": "error" }"#);
-        let err = parse_response::<String>("foobar", res).unwrap_err();
+        let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
         let Error::Api { message, kind } = err else {
             panic!("Expected Error::Api, got {err:?}");
         };
@@ -271,11 +279,20 @@ mod tests {
             200,
             r#"{ "result": "error", "error_type": "made_up", "message": "hi" }"#,
         );
-        let err = parse_response::<String>("foobar", res).unwrap_err();
+        let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
         let Error::Api { message, kind } = err else {
             panic!("Expected Error::Api, got {err:?}");
         };
         assert_eq!(kind, ErrorKind::Unknown);
         assert_eq!(message, "hi");
+    }
+
+    #[test]
+    fn parse_transport_error() {
+        let err = parse_response::<String>("foobar", Err(ureq::Error::ConnectionFailed));
+        assert!(matches!(
+            err,
+            Err(Error::Transport(ureq::Error::ConnectionFailed))
+        ));
     }
 }

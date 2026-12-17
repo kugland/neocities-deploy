@@ -33,10 +33,12 @@ website API. To use it, first create a new instance of the `Client` struct
 (replace `"username:password"` with your actual username and password):
 
 ```rust
-let client = Client::builder()
-    .auth(Auth::from("username:password"))
-    .build()?;
+let client = Client::new(Auth::from("username:password"));
 ```
+
+`with_base_url`, `with_user_agent` and `with_agent` adjust the client; for
+example, `with_agent` takes a `ureq::Agent` that uses a proxy or has custom
+timeouts.
 
 Once you have a `Client` instance, you can use its methods to interact with the
 website API. For example, to create an API key (which can be later used to

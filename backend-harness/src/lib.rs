@@ -276,17 +276,9 @@ pub fn api_url() -> String {
 }
 
 /// A client for the harness API with `auth`.
-///
-/// # Panics
-///
-/// If the client can't be built.
 #[must_use]
 pub fn client_with(auth: Auth) -> Client {
-    Client::builder()
-        .base_url(api_url())
-        .auth(auth)
-        .build()
-        .expect("building the client")
+    Client::new(auth).with_base_url(api_url())
 }
 
 /// Every path the server lists, files and directories, without a leading `/`.

@@ -25,11 +25,7 @@ use neocities_client::{Auth, Client, Error, ErrorKind, ureq};
 use crate::api_kind;
 
 fn client_at(base_url: String) -> Client {
-    Client::builder()
-        .base_url(base_url)
-        .auth(Auth::ApiKey("0".repeat(32)))
-        .build()
-        .unwrap()
+    Client::new(Auth::ApiKey("0".repeat(32))).with_base_url(base_url)
 }
 
 /// The server echoes neither setting back, so this only shows that a client
@@ -38,18 +34,25 @@ fn client_at(base_url: String) -> Client {
 fn custom_user_agent_and_agent_still_work() {
     let site = seed_site(SeedOptions::default());
     let agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .into();
-    let client = Client::builder()
-        .base_url(api_url())
-        .user_agent("live-tests/1.0".to_owned())
-        .ureq_agent(agent)
-        .auth(Auth::ApiKey(site.api_key.clone()))
-        .build()
-        .unwrap();
+    let client = client_with(Auth::ApiKey(site.api_key.clone()))
+        .with_user_agent("live-tests/1.0")
+        .with_agent(agent);
     assert_eq!(client.info().unwrap().sitename, site.username);
+}
+
+/// A caller's agent keeps ureq's default of turning 4xx/5xx statuses into
+/// errors; the server's JSON error must still come through.
+#[test]
+fn custom_agent_still_reports_api_errors() {
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(true)
+        .build()
+        .into();
+    let r = client_at(api_url()).with_agent(agent).info();
+    assert_eq!(api_kind(r), ErrorKind::InvalidAuth);
 }
 
 #[test]

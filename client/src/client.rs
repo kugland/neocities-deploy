@@ -20,7 +20,6 @@
 
 use crate::response::{Info, ListEntry, parse_response};
 use crate::{Auth, Error, ErrorKind, Result};
-use derive_builder::Builder;
 use typed_path::Utf8UnixPath;
 use ureq::typestate::{WithBody, WithoutBody};
 use ureq::{Agent, RequestBuilder};
@@ -123,48 +122,69 @@ const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
 
 /// Client for the Neocities API.
 ///
-/// This struct is used to make requests to the Neocities API. It can be built
-/// using the [`Client::builder()`](#method.builder) method, which returns a
-/// [`ClientBuilder`](struct.ClientBuilder.html) struct.
+/// Create one with [`Client::new`], then adjust it with the `with_*` methods:
 ///
 /// ```
 /// # use neocities_client::{Auth, Client};
-/// let client = Client::builder()
-///    .auth(Auth::from("username:password"))
-///    .build()
-///    .unwrap();
+/// let client = Client::new(Auth::from("username:password")).with_user_agent("my-tool/1.0");
 /// ```
-#[derive(Debug, Builder)]
+#[derive(Debug)]
 pub struct Client {
-    /// Instance of [`ureq::Agent`] to use for the requests.
-    ///
-    /// Override this if you want to customize the [`Agent`](ureq::Agent), for
-    /// example, to use a proxy, to set a timeout, to add middlewares, *&c*.
-    #[builder(default = "Agent::config_builder().http_status_as_error(false).build().into()")]
-    ureq_agent: Agent,
-    /// Base URL for the Neocities API.
-    ///
-    /// Defaults to `https://neocities.org/api`.
-    ///
-    /// This is overridable for testing purposes.
-    #[builder(default = "DEFAULT_BASE_URL.to_owned()")]
+    /// Agent that sends the requests.
+    agent: Agent,
+    /// Base URL for the Neocities API, without a trailing slash.
     base_url: String,
-    /// User agent to use for the requests
-    ///
-    /// Defaults to `neocities_client/x.y.z`
-    #[builder(default = "DEFAULT_USER_AGENT.to_owned()")]
+    /// Value of the `User-Agent` header.
     user_agent: String,
-    /// Authorization that will be used for the requests.
+    /// Authorization sent with every request.
     auth: Auth,
 }
 
-/// Client for the Neocities API.
 #[allow(clippy::result_large_err)]
 impl Client {
-    /// Return a new [`ClientBuilder`] struct.
+    /// Create a client that authenticates with `auth`, talks to
+    /// `https://neocities.org/api`, and identifies itself as
+    /// `neocities_client/x.y.z`.
     #[must_use]
-    pub fn builder() -> ClientBuilder {
-        ClientBuilder::default()
+    pub fn new(auth: Auth) -> Self {
+        Self {
+            agent: Agent::new_with_defaults(),
+            base_url: DEFAULT_BASE_URL.to_owned(),
+            user_agent: DEFAULT_USER_AGENT.to_owned(),
+            auth,
+        }
+    }
+
+    /// Use `base_url` instead of `https://neocities.org/api`.
+    ///
+    /// Endpoints are appended as `/<endpoint>`, so `base_url` should not end
+    /// with a slash.
+    #[must_use]
+    pub fn with_base_url(self, base_url: impl Into<String>) -> Self {
+        Self {
+            base_url: base_url.into(),
+            ..self
+        }
+    }
+
+    /// Send `user_agent` as the `User-Agent` header.
+    #[must_use]
+    pub fn with_user_agent(self, user_agent: impl Into<String>) -> Self {
+        Self {
+            user_agent: user_agent.into(),
+            ..self
+        }
+    }
+
+    /// Send the requests with `agent`, for example to use a proxy or to set
+    /// timeouts.
+    ///
+    /// Any agent works: the client sets the request options it relies on
+    /// itself, so API errors are reported as [`Error::Api`] whatever the
+    /// agent's `http_status_as_error` setting.
+    #[must_use]
+    pub fn with_agent(self, agent: Agent) -> Self {
+        Self { agent, ..self }
     }
 
     /// Delete one or more files from the website.
@@ -175,19 +195,11 @@ impl Client {
     /// the API returns an error (or a 4xx/5xx status without a JSON body),
     /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn delete(&self, paths: &[&str]) -> Result<()> {
-        #[cfg(debug_assertions)]
         log::trace!("Deleting files {paths:?}");
-        let form = paths
-            .iter()
-            .map(|path| ("filenames[]", *path))
-            .collect::<Vec<_>>();
-        self.make_post_request("delete")
-            .send_form(form)
-            .map_err(Error::from)
-            .and_then(|res| parse_response::<String>("message", res))
-            .inspect(|msg| log::trace!("{msg}"))
-            .inspect_err(|e| log::debug!("{e}"))
-            .and(Ok(()))
+        let form = paths.iter().map(|path| ("filenames[]", *path));
+        let message: String = parse_response("message", self.post("delete").send_form(form))?;
+        log::trace!("{message}");
+        Ok(())
     }
 
     /// Get the website info.
@@ -198,14 +210,10 @@ impl Client {
     /// the API returns an error (or a 4xx/5xx status without a JSON body),
     /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn info(&self) -> Result<Info> {
-        #[cfg(debug_assertions)]
         log::trace!("Getting website info");
-        self.make_get_request("info")
-            .call()
-            .map_err(Error::from)
-            .and_then(|res| parse_response::<Info>("info", res))
-            .inspect(|info| log::trace!("{info:?}"))
-            .inspect_err(|e| log::debug!("{e}"))
+        let info = parse_response("info", self.get("info").call())?;
+        log::trace!("{info:?}");
+        Ok(info)
     }
 
     /// Get an API key for the website.
@@ -216,14 +224,10 @@ impl Client {
     /// the API returns an error (or a 4xx/5xx status without a JSON body),
     /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn key(&self) -> Result<String> {
-        #[cfg(debug_assertions)]
         log::trace!("Getting API key");
-        self.make_get_request("key")
-            .call()
-            .map_err(Error::from)
-            .and_then(|res| parse_response::<String>("api_key", res))
-            .inspect(|_| log::trace!("Got an API key: <redacted>"))
-            .inspect_err(|e| log::debug!("{e}"))
+        let key = parse_response("api_key", self.get("key").call())?;
+        log::trace!("Got an API key: <redacted>");
+        Ok(key)
     }
 
     /// List the files on the website.
@@ -234,14 +238,10 @@ impl Client {
     /// the API returns an error (or a 4xx/5xx status without a JSON body),
     /// and [`Error::Json`] if a successful response can't be parsed.
     pub fn list(&self) -> Result<Vec<ListEntry>> {
-        #[cfg(debug_assertions)]
         log::trace!("Listing files");
-        self.make_get_request("list")
-            .call()
-            .map_err(Error::from)
-            .and_then(|res| parse_response::<Vec<ListEntry>>("files", res))
-            .inspect(|list| log::trace!("{list:?}"))
-            .inspect_err(|e| log::debug!("{e}"))
+        let list = parse_response("files", self.get("list").call())?;
+        log::trace!("{list:?}");
+        Ok(list)
     }
 
     /// Upload one or more files to the website.
@@ -252,7 +252,7 @@ impl Client {
     /// ```no_run
     /// # use neocities_client::{Auth, Client, Result};
     /// # fn main() -> Result<()> {
-    /// # let client = Client::builder().auth(Auth::from("faketoken")).build().unwrap();
+    /// # let client = Client::new(Auth::from("faketoken"));
     /// client.upload(&[
     ///     ("/1st_file.txt", b"Contents of the first file"),
     ///     ("/2nd_file.txt", b"Contents of the second file"),
@@ -270,7 +270,7 @@ impl Client {
     /// Returns [`Error::Api`] with [`ErrorKind::InvalidFilename`], without
     /// sending any request, if a path is not a valid upload path.
     pub fn upload(&self, files: &[(&str, &[u8])]) -> Result<()> {
-        #[cfg(debug_assertions)]
+        // `log` evaluates the arguments only when the level is enabled.
         log::trace!(
             "Uploading files {:?}",
             files.iter().map(|(name, _)| name).collect::<Vec<_>>()
@@ -282,14 +282,10 @@ impl Client {
             });
         }
         let (content_type, post_body) = encode_multipart_form(files);
-        self.make_post_request("upload")
-            .header("Content-Type", &content_type)
-            .send(&post_body[..])
-            .map_err(Error::from)
-            .and_then(|res| parse_response::<String>("message", res))
-            .inspect(|list| log::trace!("{list:?}"))
-            .inspect_err(|e| log::debug!("{e}"))
-            .and(Ok(()))
+        let request = self.post("upload").header("Content-Type", &content_type);
+        let message: String = parse_response("message", request.send(&post_body[..]))?;
+        log::trace!("{message}");
+        Ok(())
     }
 
     /// Check whether the given path has an extension free accounts can host.
@@ -328,28 +324,27 @@ impl Client {
         ALLOWED_EXTS_FOR_FREE_ACCOUNTS.contains(&ext.as_str())
     }
 
-    /// Build a new GET request with the given path.
-    ///
-    /// This method will set the appropriate headers, including the
-    /// `Authorization` header.
-    fn make_get_request(&self, path: &str) -> RequestBuilder<WithoutBody> {
-        let path = format!("{}/{}", self.base_url, path);
-        self.ureq_agent
-            .get(&path)
-            .header("User-Agent", &self.user_agent)
-            .header("Accept", "application/json")
-            .header("Accept-Charset", "utf-8")
-            .header("Authorization", &self.auth.header())
+    /// Start a GET request to `endpoint`.
+    fn get(&self, endpoint: &str) -> RequestBuilder<WithoutBody> {
+        self.prepare(self.agent.get(&format!("{}/{endpoint}", self.base_url)))
     }
 
-    /// Build a new POST request with the given path.
+    /// Start a POST request to `endpoint`.
+    fn post(&self, endpoint: &str) -> RequestBuilder<WithBody> {
+        self.prepare(self.agent.post(&format!("{}/{endpoint}", self.base_url)))
+    }
+
+    /// Set the options and headers every API request needs.
     ///
-    /// This method will set the appropriate headers, including the
-    /// `Authorization` header.
-    fn make_post_request(&self, path: &str) -> RequestBuilder<WithBody> {
-        let path = format!("{}/{}", self.base_url, path);
-        self.ureq_agent
-            .post(&path)
+    /// The API reports errors as JSON bodies of 4xx/5xx responses, which
+    /// [`parse_response`] reads, so those responses must not be turned into
+    /// [`ureq::Error::StatusCode`]. This is set here, per request, so that it
+    /// holds whatever agent the client was given.
+    fn prepare<B>(&self, request: RequestBuilder<B>) -> RequestBuilder<B> {
+        request
+            .config()
+            .http_status_as_error(false)
+            .build()
             .header("User-Agent", &self.user_agent)
             .header("Accept", "application/json")
             .header("Accept-Charset", "utf-8")
@@ -433,11 +428,7 @@ mod tests {
                 json!({ "result": "success", "message": "file(s) have been deleted" }).to_string(),
             )
             .create();
-        let client = Client::builder()
-            .base_url(server.url())
-            .auth(Auth::from("username:password"))
-            .build()
-            .unwrap();
+        let client = Client::new(Auth::from("username:password")).with_base_url(server.url());
         client.delete(&["hello.txt"]).unwrap();
         mock.assert();
     }
@@ -465,11 +456,7 @@ mod tests {
                 .to_string(),
             )
             .create();
-        let client = Client::builder()
-            .base_url(server.url())
-            .auth(Auth::from("username:password"))
-            .build()
-            .unwrap();
+        let client = Client::new(Auth::from("username:password")).with_base_url(server.url());
         let err = client.delete(&["hello.txt"]).unwrap_err();
         mock.assert();
         assert!(matches!(
@@ -508,11 +495,7 @@ mod tests {
                 .to_string(),
             )
             .create();
-        let client = Client::builder()
-            .base_url(server.url())
-            .auth(Auth::from("username:password"))
-            .build()
-            .unwrap();
+        let client = Client::new(Auth::from("username:password")).with_base_url(server.url());
         let info = client.info().unwrap();
         mock.assert();
         assert_eq!(info.sitename, "youpi");
@@ -546,11 +529,7 @@ mod tests {
                     .to_string(),
             )
             .create();
-        let client = Client::builder()
-            .base_url(server.url())
-            .auth(Auth::from("username:password"))
-            .build()
-            .unwrap();
+        let client = Client::new(Auth::from("username:password")).with_base_url(server.url());
         let key = client.key().unwrap();
         mock.assert();
         assert_eq!(key, "c6275ca833ac06c83926ccb00dff4c82");
@@ -575,11 +554,7 @@ mod tests {
                 .to_string(),
             )
             .create();
-        let client = Client::builder()
-            .base_url(server.url())
-            .auth(Auth::from("username:password"))
-            .build()
-            .unwrap();
+        let client = Client::new(Auth::from("username:password")).with_base_url(server.url());
         let key = client.key().unwrap_err();
         mock.assert();
         assert!(matches!(
@@ -635,11 +610,7 @@ mod tests {
                 .to_string(),
             )
             .create();
-        let client = Client::builder()
-            .base_url(server.url())
-            .auth(Auth::from("username:password"))
-            .build()
-            .unwrap();
+        let client = Client::new(Auth::from("username:password")).with_base_url(server.url());
         let list = client.list().unwrap();
         mock.assert();
         assert_eq!(list.len(), 4);
@@ -765,11 +736,7 @@ mod tests {
         // The mock server has no routes, so any request would produce a
         // different error.
         let server = Server::new();
-        let client = Client::builder()
-            .base_url(server.url())
-            .auth(Auth::from("username:password"))
-            .build()
-            .unwrap();
+        let client = Client::new(Auth::from("username:password")).with_base_url(server.url());
         for bad in ["a\nb.txt", "a\rb.txt", "a\\b.txt"] {
             let err = client.upload(&[("ok.txt", b"x"), (bad, b"x")]).unwrap_err();
             assert!(
@@ -830,11 +797,7 @@ mod tests {
             )
             .create();
         let content = b"Hello, world!\n";
-        let client = Client::builder()
-            .base_url(server.url())
-            .auth(Auth::from("username:password"))
-            .build()
-            .unwrap();
+        let client = Client::new(Auth::from("username:password")).with_base_url(server.url());
         client
             .upload(&[("hello.txt", content), ("hello1.txt", content)])
             .unwrap();
@@ -849,11 +812,7 @@ mod tests {
             .with_status(503)
             .with_body("<html>Service Unavailable</html>")
             .create();
-        let client = Client::builder()
-            .base_url(server.url())
-            .auth(Auth::from("username:password"))
-            .build()
-            .unwrap();
+        let client = Client::new(Auth::from("username:password")).with_base_url(server.url());
         let err = client.list().unwrap_err();
         mock.assert();
         let Error::Api { kind, message } = err else {
@@ -861,6 +820,50 @@ mod tests {
         };
         assert_eq!(kind, ErrorKind::Status);
         assert!(message.starts_with("503 "));
+    }
+
+    #[test]
+    fn json_error_with_4xx_status_is_api_error_whatever_the_agent() {
+        let mut server = Server::new();
+        let mock = server
+            .mock("GET", "/info")
+            .with_status(401)
+            .with_header("Content-Type", "application/json")
+            .with_body(
+                json!({
+                    "result": "error",
+                    "error_type": "invalid_auth",
+                    "message": "invalid credentials - please check your username and password"
+                })
+                .to_string(),
+            )
+            .expect(2)
+            .create();
+        // ureq's default turns 4xx/5xx into `ureq::Error::StatusCode`, which
+        // would hide the server's JSON error.
+        let strict_agent: Agent = Agent::config_builder()
+            .http_status_as_error(true)
+            .build()
+            .into();
+        for client in [
+            Client::new(Auth::from("username:password")).with_base_url(server.url()),
+            Client::new(Auth::from("username:password"))
+                .with_base_url(server.url())
+                .with_agent(strict_agent),
+        ] {
+            let err = client.info().unwrap_err();
+            assert!(
+                matches!(
+                    &err,
+                    Error::Api {
+                        kind: ErrorKind::InvalidAuth,
+                        ..
+                    }
+                ),
+                "{err:?}"
+            );
+        }
+        mock.assert();
     }
 
     #[test]
