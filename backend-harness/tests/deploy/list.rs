@@ -25,13 +25,19 @@ use crate::cli::SiteConfig;
 #[test]
 fn list_json_matches_client() {
     let site = seed_site(SeedOptions::default());
+    let client = site.client();
     // A directory, whose `size` and `sha1_hash` are null.
-    site.client()
+    client
         .upload(&[("sub/page.html", b"<p>a page</p>")])
+        .unwrap();
+    // The server lists by the database's `en_US` collation, `a.html` before
+    // `B.html`; the CLI sorts by bytes, `B.html` first.
+    client
+        .upload(&[("a.html", b"<p>a</p>"), ("B.html", b"<p>B</p>")])
         .unwrap();
 
     let json = SiteConfig::api_key(&site).run_json(&["list", "--json"]);
-    let entries: Vec<_> = remote_entries(&site.client()).into_values().collect();
+    let entries: Vec<_> = remote_entries(&client).into_values().collect();
     assert_eq!(
         json[&site.username],
         serde_json::to_value(entries).unwrap(),
