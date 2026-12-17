@@ -21,7 +21,7 @@ name = "deploy"
 path = "tests/deploy/main.rs"
 
 [dependencies]
-neocities-client = { path = "../client" }
+neocities-client.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true

@@ -6,7 +6,7 @@ members = [
 ]
 # The live-backend tests need Docker; run them with `-p neocities-deploy-live-tests`.
 default-members = ["client", "deploy"]
-resolver = "2"
+resolver = "3"
 
 [workspace.package]
 authors = ["André Kugland <kugland@gmail.com>"]
@@ -20,6 +20,7 @@ rust-version = "1.88.0"
 indoc = "2.0.5"
 log = "0.4.32"
 mockito = { version = "1.7.2", default-features = false }
+neocities-client = { path = "client" }
 parse-display = { version = "0.11.0", default-features = false }
 serde = { version = "1.0.200", features = ["derive"] }
 serde_json = "1.0.149"

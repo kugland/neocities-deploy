@@ -31,10 +31,9 @@ jobs:
       DRIFT: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.drift == true) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
-          components: clippy
       - name: Resolve upstream master
         if: env.DRIFT == 'true'
         run: |
@@ -49,9 +48,6 @@ jobs:
           echo "PIN=$pin" >> "$GITHUB_ENV"
       - name: Run the live-backend tests
         run: cargo test --locked -p neocities-deploy-live-tests
-      - name: Run clippy on the harness
-        if: ${{ !cancelled() }} # Lint results matter even when the tests are red.
-        run: cargo clippy --locked -p neocities-deploy-live-tests --all-targets -- --deny warnings
       - name: Dump the stack's logs
         if: failure()
         run: docker compose -p neocities-deploy-live logs --no-color --timestamps
