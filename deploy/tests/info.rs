@@ -197,3 +197,14 @@ fn test_info_json_skips_failed_site_with_ignore_errors() {
     alpha.assert();
     beta.assert();
 }
+
+#[test]
+fn test_info_no_sites() {
+    let f = tempfile::NamedTempFile::new().unwrap();
+    let mut cmd = common::command();
+    cmd.arg("info").arg("--config").arg(f.path());
+    cmd.assert()
+        .success()
+        .stdout("")
+        .stderr(contains("No sites to show information about."));
+}

@@ -22,30 +22,21 @@ use neocities_client::Auth;
 
 /// Replace credentials with API keys in the config file.
 pub fn key(params: &Params) -> Result<()> {
-    let sites: Vec<_> = (params.sites()?)
-        .into_iter()
-        .filter(|(_, site)| matches!(site.auth, Auth::Credentials(_, _)))
-        .collect();
-
-    if sites.is_empty() {
-        eprintln!("No sites to get API keys for.");
+    let mut config = params.config()?;
+    let keys = params.each_site_where(
+        &config,
+        "get API keys for",
+        |site| matches!(site.auth, Auth::Credentials(..)),
+        |name, _, client| {
+            println!("Getting API key for site {name}");
+            Ok(client.key()?)
+        },
+    )?;
+    if keys.is_empty() {
         return Ok(());
     }
-
-    let mut config = params.config()?;
-    for (name, site) in sites {
-        println!("Getting API key for site {name}");
-        let client = site.build_client(params.api_url.as_deref())?;
-        let key = match client.key() {
-            Ok(key) => key,
-            Err(e) if params.ignore_errors => {
-                log::error!("{e}");
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        config.sites.get_mut(&name).unwrap().auth = Auth::ApiKey(key);
+    for (name, key) in keys {
+        config.sites[&name].auth = Auth::ApiKey(key);
     }
-    config.save(params.config_file())?;
-    Ok(())
+    config.save(params.config_file())
 }

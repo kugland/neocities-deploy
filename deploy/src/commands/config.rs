@@ -16,7 +16,7 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-use crate::params::{Config, Params, Site};
+use crate::params::{self, Config, Params, Site};
 use anyhow::Result;
 use inquire::validator::{ErrorMessage, Validation};
 use neocities_client::Auth;
@@ -28,17 +28,43 @@ use url::Url;
 pub fn config(params: &Params) -> Result<()> {
     eprintln!("Configuring sites interactively.");
 
-    let (name, site) = login(params.api_url.as_deref())?;
-    let (name, site) = other_options(&name, site)?;
+    let login = login(params.api_url.as_deref())?;
+    let name = inquire::Text::new("Name:")
+        .with_initial_value(&login.sitename)
+        .with_help_message("Name of the site")
+        .with_validator(|s: &str| Ok(non_empty_validator(s)))
+        .prompt()?;
+    let path = inquire::Text::new("Path:")
+        .with_initial_value(&home_dir())
+        .with_help_message("Local path of the site")
+        .with_validators(&[
+            Box::new(&|s: &str| Ok(non_empty_validator(s))),
+            Box::new(&|s: &str| Ok(path_validator(s))),
+        ])
+        .prompt()?;
 
-    save_site(params.config_file(), name, site)?;
-
-    Ok(())
+    let site = Site {
+        auth: Auth::ApiKey(login.api_key),
+        free_account: None,
+        path: path.into(),
+        proxy: login.proxy,
+    };
+    save_site(params.config_file(), name, site)
 }
 
-/// Prompt the user for the login credentials, log in and build a preliminary
-/// [`Site`] object.
-fn login(api_url: Option<&str>) -> Result<(String, Site)> {
+/// What logging in to a site gives.
+struct Login {
+    /// The site's name, as the server knows it.
+    sitename: String,
+    /// The site's API key.
+    api_key: String,
+    /// The proxy used to log in.
+    proxy: Option<String>,
+}
+
+/// Prompt the user for the login credentials and a proxy, and log in, until
+/// it works.
+fn login(api_url: Option<&str>) -> Result<Login> {
     let mut username = String::new();
     let mut proxy = String::new();
     loop {
@@ -60,53 +86,40 @@ fn login(api_url: Option<&str>) -> Result<(String, Site)> {
             .with_formatter(&|s| (if s.is_empty() { "None" } else { s }).to_owned())
             .prompt()?;
 
-        if let Ok((name, site)) = build_site(
-            username.clone(),
-            password,
-            (!proxy.is_empty()).then(|| proxy.clone()),
-            api_url,
-        ) {
-            break Ok((name, site));
+        let chosen_proxy = (!proxy.is_empty()).then(|| proxy.clone());
+        let auth = Auth::Credentials(username.clone(), password);
+        let login =
+            params::build_client(auth, chosen_proxy.as_deref(), api_url).and_then(|client| {
+                Ok(Login {
+                    api_key: client.key()?,
+                    sitename: client.info()?.sitename,
+                    proxy: chosen_proxy,
+                })
+            });
+        match login {
+            Ok(login) => break Ok(login),
+            Err(e) => eprintln!("Login failed: {e}\nTry again, or press ^C to abort."),
         }
-        eprintln!("Login failed! Try again, or press ^C to abort.");
     }
 }
 
-/// Prompt the user for the other configuration options.
-fn other_options(name: &str, site: Site) -> Result<(String, Site)> {
-    let mut site = site;
-
-    let name = inquire::Text::new("Name:")
-        .with_initial_value(name)
-        .with_help_message("Name of the site")
-        .with_validator(|s: &str| Ok(non_empty_validator(s)))
-        .prompt()?;
-    let path = directories::UserDirs::new()
-        .map(|d| d.home_dir().to_path_buf())
-        .unwrap_or_default();
-    let path = inquire::Text::new("Path:")
-        .with_initial_value(&format!("{}/", path.to_str().unwrap_or_default()))
-        .with_help_message("Local path of the site")
-        .with_validators(&[
-            Box::new(&|s: &str| Ok(non_empty_validator(s))),
-            Box::new(&|s: &str| Ok(path_validator(s))),
-        ])
-        .prompt()?;
-
-    site.path = path;
-
-    Ok((name, site))
+/// The user's home directory, with a trailing separator, or an empty string
+/// if it is unknown or not valid UTF-8 (the prompt only takes UTF-8).
+fn home_dir() -> String {
+    directories::UserDirs::new()
+        .and_then(|dirs| dirs.home_dir().join("").to_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 /// Save the site to the configuration file.
 ///
-/// * If the site already exists, we'll ask the user if he wants to replace
+/// * If the site already exists, we'll ask the user if they want to replace
 ///   it.
 /// * If the configuration file does not exist, it will be created.
 fn save_site(config_file: impl Into<PathBuf>, name: String, site: Site) -> Result<()> {
     let config_file = config_file.into();
     let mut config = Config::load_or_default(&config_file)?;
-    if config.has_site(&name) {
+    if config.sites.contains_key(&name) {
         let replace = inquire::Confirm::new("Site already exists. Replace it?")
             .with_default(false)
             .prompt()?;
@@ -114,29 +127,9 @@ fn save_site(config_file: impl Into<PathBuf>, name: String, site: Site) -> Resul
             return Ok(());
         }
     }
-    config.insert_site(name, site);
+    config.sites.insert(name, site);
     config.save(&config_file)?;
     Ok(())
-}
-
-/// Build a [`Site`] object for the login function.
-fn build_site(
-    username: String,
-    password: String,
-    proxy: Option<String>,
-    api_url: Option<&str>,
-) -> Result<(String, Site)> {
-    let mut site = Site {
-        auth: Auth::Credentials(username, password),
-        path: "/".to_owned(),
-        free_account: None,
-        proxy,
-    };
-    let client = site.build_client(api_url)?;
-    site.auth = Auth::ApiKey(client.key()?);
-    let client = site.build_client(api_url)?;
-    let name = client.info()?.sitename;
-    Ok((name, site))
 }
 
 /// Validate a non-empty string.
@@ -231,7 +224,7 @@ mod tests {
         Site {
             auth: Auth::from("apikey"),
             free_account: None,
-            path: "/path/to/site".to_owned(),
+            path: PathBuf::from("/path/to/site"),
             proxy: None,
         }
     }

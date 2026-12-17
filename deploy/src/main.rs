@@ -26,14 +26,9 @@ use params::{Command, Params};
 use std::env;
 
 fn main() -> Result<()> {
-    if env::var("RUST_LOG").is_err() {
-        // SAFETY: called at the start of `main` before any other threads are
-        // spawned.
-        unsafe {
-            env::set_var("RUST_LOG", "neocities_deploy");
-        }
-    }
-    pretty_env_logger::try_init()?;
+    pretty_env_logger::formatted_builder()
+        .parse_filters(&env::var("RUST_LOG").unwrap_or_else(|_| "neocities_deploy".into()))
+        .try_init()?;
 
     let params = Params::parse();
     log::set_max_level(params.verbosity());

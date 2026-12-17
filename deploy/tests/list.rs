@@ -320,3 +320,111 @@ fn test_list_json_skips_failed_site_with_ignore_errors() {
     alpha.assert();
     beta.assert();
 }
+
+/// A config file whose first site, `bad.com`, has a proxy that can't be
+/// used, and whose second, `good.com`, has none.
+fn bad_proxy_config() -> tempfile::NamedTempFile {
+    let config = common::config_file_multi(&[
+        ("bad.com", "k1", std::path::Path::new("/path/to/bad")),
+        ("good.com", "k2", std::path::Path::new("/path/to/good")),
+    ]);
+    let text = std::fs::read_to_string(config.path()).unwrap();
+    let text = text.replacen(
+        "path = \"/path/to/bad\"\n",
+        "path = \"/path/to/bad\"\nproxy = \"not a valid proxy\"\n",
+        1,
+    );
+    std::fs::write(config.path(), text).unwrap();
+    config
+}
+
+#[test]
+fn test_list_ignore_errors_skips_site_with_invalid_proxy() {
+    // `-i` covers failures to build a site's client too.
+    let mut server = Server::new();
+    let good = server
+        .mock("GET", "/list")
+        .match_header("Authorization", "Bearer k2")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(single_file_list("good.html"))
+        .create();
+
+    let config = bad_proxy_config();
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("--ignore-errors")
+        .arg("list")
+        .arg("--config")
+        .arg(config.path());
+    cmd.assert()
+        .success()
+        .stdout("Listing site good.com\n      10 B  good.html\n");
+
+    good.assert();
+}
+
+#[test]
+fn test_list_without_ignore_errors_stops_at_site_with_invalid_proxy() {
+    let mut server = Server::new();
+    let any = server.mock("GET", "/list").expect(0).create();
+
+    let config = bad_proxy_config();
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("list")
+        .arg("--config")
+        .arg(config.path());
+    cmd.assert().failure().stdout("");
+
+    any.assert();
+}
+
+#[test]
+fn test_list_no_sites() {
+    let f = tempfile::NamedTempFile::new().unwrap();
+    let mut cmd = common::command();
+    cmd.arg("list").arg("--config").arg(f.path());
+    cmd.assert()
+        .success()
+        .stdout("")
+        .stderr(contains("No sites to list."));
+}
+
+#[test]
+fn test_list_json_no_sites_prints_an_empty_object() {
+    let f = tempfile::NamedTempFile::new().unwrap();
+    let mut cmd = common::command();
+    cmd.arg("list").arg("--json").arg("--config").arg(f.path());
+    cmd.assert()
+        .success()
+        .stdout("{}\n")
+        .stderr(contains("No sites to list."));
+}
+
+#[test]
+fn test_list_warns_about_deprecated_free_account_key() {
+    let mut server = Server::new();
+    let _list = server
+        .mock("GET", "/list")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(single_file_list("a.html"))
+        .create();
+
+    let config = common::config_file("apikey", "/path/to/lorem");
+    let text = std::fs::read_to_string(config.path()).unwrap();
+    std::fs::write(config.path(), format!("{text}free_account = true\n")).unwrap();
+
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("list")
+        .arg("--config")
+        .arg(config.path());
+    cmd.assert().success().stderr(contains(
+        "Site lorem.com: `free_account` is deprecated and ignored",
+    ));
+}

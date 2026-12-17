@@ -19,31 +19,20 @@
 use super::print_json;
 use crate::params::Params;
 use anyhow::Result;
-use indexmap::IndexMap;
 use neocities_client::response::Info;
 
 /// Show information about the site(s).
 pub fn info(params: &Params, json: bool) -> Result<()> {
-    let mut by_site = IndexMap::new();
-    for (name, site) in params.sites()? {
-        let client = site.build_client(params.api_url.as_deref())?;
-        let info = match client.info() {
-            Ok(info) => info,
-            Err(e) if params.ignore_errors => {
-                log::error!("{e}");
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        if json {
-            by_site.insert(name, info);
-        } else {
-            print_info(&name, &info);
-        }
-    }
+    let config = params.config()?;
+    let what = "show information about";
     if json {
-        print_json(&by_site)?;
+        let by_site = params.each_site(&config, what, |_, _, client| Ok(client.info()?))?;
+        return print_json(&by_site);
     }
+    params.each_site(&config, what, |name, _, client| {
+        print_info(name, &client.info()?);
+        Ok(())
+    })?;
     Ok(())
 }
 
