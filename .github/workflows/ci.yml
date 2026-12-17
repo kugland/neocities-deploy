@@ -44,7 +44,7 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          ignorable='^(README\.md|LICENSE|renovate\.json|\.github/dependabot\.yml|\.github/prompts/.*|aur/.*)$'
+          ignorable='^(README\.md|LICENSE|renovate\.json|\.github/prompts/.*|aur/.*)$'
           # Capture first so an API failure fails the job instead of reading as "no code changes".
           files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')"
           code=false
