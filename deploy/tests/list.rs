@@ -16,68 +16,29 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-use mockito::Server;
+use common::{Api, Config, Reply, dir, file, listing, two_sites};
 use predicates::str::{contains, starts_with};
-use serde_json::json;
+use serde_json::{Value, json};
 
 mod common;
 
 #[test]
 fn test_list() {
-    let mut server = Server::new();
-
-    let mock = server
+    let mut api = Api::new();
+    let mock = api
         .mock("GET", "/list")
-        .match_header("Accept", "application/json")
-        .match_header("Accept-Charset", "utf-8")
-        .match_header("Authorization", "Basic dXNlcm5hbWU6cGFzc3dvcmQ=")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            json!({
-                "result": "success",
-                "files": [{
-                    "path": "index.html",
-                    "is_directory": false,
-                    "size": 1023,
-                    "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                    "sha1_hash": "c8aac06f343c962a24a7eb111aad739ff48b7fb1"
-                }, {
-                    "path": "not_found.html",
-                    "is_directory": false,
-                    "size": 271,
-                    "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                    "sha1_hash": "cfdf0bda2557c322be78302da23c32fec72ffc0b"
-                }, {
-                    "path": "images",
-                    "is_directory": true,
-                    "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000"
-                }, {
-                    "path": "images/cat.png",
-                    "is_directory": false,
-                    "size": 16793,
-                    "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                    "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                    "sha1_hash": "41fe08fc0dd44e79f799d03ece903e62be25dc7d"
-                }]
-            })
-            .to_string(),
-        )
+        .json(&listing([
+            file("index.html", &[b'x'; 1023]),
+            file("not_found.html", &[b'x'; 271]),
+            dir("images"),
+            file("images/cat.png", &[b'x'; 16793]),
+        ]))
         .create();
 
-    let mut cmd = common::command();
-    let config = common::config_file("username:password", "/path/to/lorem");
-
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("-v")
-        .arg("list")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert()
+    let config = Config::new()
+        .site("lorem.com", "apikey", "/path/to/lorem")
+        .write();
+    api.run(&config, &["-v", "list"])
         .success()
         .stdout(starts_with("Listing site lorem.com"))
         .stdout(contains("          images/"))
@@ -90,116 +51,59 @@ fn test_list() {
 
 #[test]
 fn test_list_api_error_propagates() {
-    let mut server = Server::new();
-    let mock = server
+    let mut api = Api::new();
+    let mock = api
         .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            json!({
-                "result": "error",
-                "error_type": "invalid_auth",
-                "message": "bad credentials"
-            })
-            .to_string(),
-        )
+        .api_error("invalid_auth", "bad credentials")
         .create();
 
-    let mut cmd = common::command();
-    let config = common::config_file("username:password", "/path/to/lorem");
-
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("list")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().failure().stderr(contains("bad credentials"));
+    let config = Config::new()
+        .site("lorem.com", "apikey", "/path/to/lorem")
+        .write();
+    api.run(&config, &["list"])
+        .failure()
+        .stderr(contains("bad credentials"));
 
     mock.assert();
 }
 
 #[test]
 fn test_list_ignore_errors_succeeds() {
-    let mut server = Server::new();
-    let mock = server
+    let mut api = Api::new();
+    let mock = api
         .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            json!({
-                "result": "error",
-                "error_type": "invalid_auth",
-                "message": "bad credentials"
-            })
-            .to_string(),
-        )
+        .api_error("invalid_auth", "bad credentials")
         .create();
 
-    let mut cmd = common::command();
-    let config = common::config_file("username:password", "/path/to/lorem");
-
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("--ignore-errors")
-        .arg("list")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().success();
+    let config = Config::new()
+        .site("lorem.com", "apikey", "/path/to/lorem")
+        .write();
+    api.run(&config, &["--ignore-errors", "list"]).success();
 
     mock.assert();
-}
-
-/// A `/list` response with a single file at `path`.
-fn single_file_list(path: &str) -> String {
-    json!({
-        "result": "success",
-        "files": [{
-            "path": path,
-            "is_directory": false,
-            "size": 10,
-            "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-            "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-            "sha1_hash": "0000000000000000000000000000000000000000"
-        }]
-    })
-    .to_string()
 }
 
 #[test]
 fn test_list_multi_site_uses_each_sites_credentials() {
     // Each site must be listed with its own key; using another site's would
     // list (or, for deploy, overwrite) the wrong site.
-    let mut server = Server::new();
-    let alpha = server
+    let mut api = Api::new();
+    let alpha = api
         .mock("GET", "/list")
         .match_header("Authorization", "Bearer k1")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(single_file_list("alpha.html"))
+        .json(&listing([file("alpha.html", b"<p>alpha</p>")]))
         .expect(1)
         .create();
-    let beta = server
+    let beta = api
         .mock("GET", "/list")
         .match_header("Authorization", "Bearer k2")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(single_file_list("beta.html"))
+        .json(&listing([file("beta.html", b"<p>beta</p>")]))
         .expect(1)
         .create();
 
-    let mut cmd = common::command();
-    let p1 = std::path::Path::new("/path/to/a");
-    let p2 = std::path::Path::new("/path/to/b");
-    let config = common::config_file_multi(&[("alpha.com", "k1", p1), ("beta.com", "k2", p2)]);
-
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("list")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().success().stdout(
-        "Listing site alpha.com\n      10 B  alpha.html\n\
-         Listing site beta.com\n      10 B  beta.html\n",
+    api.run(two_sites(), &["list"]).success().stdout(
+        "Listing site alpha.com\n      12 B  alpha.html\n\
+         Listing site beta.com\n      11 B  beta.html\n",
     );
 
     alpha.assert();
@@ -210,7 +114,9 @@ fn test_list_multi_site_uses_each_sites_credentials() {
 fn test_list_rejects_plain_http_api_url_off_loopback() {
     // Rejected while parsing arguments, before any request is made;
     // --ignore-errors can't bypass it.
-    let config = common::config_file("apikey", "/path/to/lorem");
+    let config = Config::new()
+        .site("lorem.com", "apikey", "/path/to/lorem")
+        .write();
     let mut cmd = common::command();
     cmd.arg("--api-url")
         .arg("http://neocities.invalid/api")
@@ -225,50 +131,26 @@ fn test_list_rejects_plain_http_api_url_off_loopback() {
 
 #[test]
 fn test_list_json_keys_entries_by_site() {
-    let mut server = Server::new();
-    let alpha = server
+    let alpha_html = file("alpha.html", b"<p>alpha</p>");
+    let beta_html = file("beta.html", b"<p>beta</p>");
+    let mut api = Api::new();
+    let alpha = api
         .mock("GET", "/list")
         .match_header("Authorization", "Bearer k1")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(single_file_list("alpha.html"))
+        .json(&listing([alpha_html.clone()]))
         .create();
-    let beta = server
+    let beta = api
         .mock("GET", "/list")
         .match_header("Authorization", "Bearer k2")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(single_file_list("beta.html"))
+        .json(&listing([beta_html.clone()]))
         .create();
 
-    let p = std::path::Path::new("/path/to/site");
-    let config = common::config_file_multi(&[("alpha.com", "k1", p), ("beta.com", "k2", p)]);
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("list")
-        .arg("--json")
-        .arg("--config")
-        .arg(config.path());
-    let out = cmd.assert().success();
+    let out = api.run(two_sites(), &["list", "--json"]).success();
 
-    let entry = |path: &str| {
-        json!({
-            "path": path,
-            "is_directory": false,
-            "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-            "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-            "size": 10,
-            "sha1_hash": "0000000000000000000000000000000000000000"
-        })
-    };
-    let stdout: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let stdout: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(
         stdout,
-        json!({
-            "alpha.com": [entry("alpha.html")],
-            "beta.com": [entry("beta.html")]
-        })
+        json!({ "alpha.com": [alpha_html], "beta.com": [beta_html] })
     );
 
     alpha.assert();
@@ -278,42 +160,24 @@ fn test_list_json_keys_entries_by_site() {
 #[test]
 fn test_list_json_skips_failed_site_with_ignore_errors() {
     // stdout must stay one valid JSON object even when a site fails.
-    let mut server = Server::new();
-    let alpha = server
+    let mut api = Api::new();
+    let alpha = api
         .mock("GET", "/list")
         .match_header("Authorization", "Bearer k1")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            json!({
-                "result": "error",
-                "error_type": "invalid_auth",
-                "message": "bad credentials"
-            })
-            .to_string(),
-        )
+        .api_error("invalid_auth", "bad credentials")
         .create();
-    let beta = server
+    let beta = api
         .mock("GET", "/list")
         .match_header("Authorization", "Bearer k2")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(single_file_list("beta.html"))
+        .json(&listing([file("beta.html", b"<p>beta</p>")]))
         .create();
 
-    let p = std::path::Path::new("/path/to/site");
-    let config = common::config_file_multi(&[("alpha.com", "k1", p), ("beta.com", "k2", p)]);
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("--ignore-errors")
-        .arg("list")
-        .arg("--json")
-        .arg("--config")
-        .arg(config.path());
-    let out = cmd.assert().success().stderr(contains("bad credentials"));
+    let out = api
+        .run(two_sites(), &["--ignore-errors", "list", "--json"])
+        .success()
+        .stderr(contains("bad credentials"));
 
-    let stdout: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let stdout: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     let sites: Vec<_> = stdout.as_object().unwrap().keys().collect();
     assert_eq!(sites, ["beta.com"]);
 
@@ -324,60 +188,36 @@ fn test_list_json_skips_failed_site_with_ignore_errors() {
 /// A config file whose first site, `bad.com`, has a proxy that can't be
 /// used, and whose second, `good.com`, has none.
 fn bad_proxy_config() -> tempfile::NamedTempFile {
-    let config = common::config_file_multi(&[
-        ("bad.com", "k1", std::path::Path::new("/path/to/bad")),
-        ("good.com", "k2", std::path::Path::new("/path/to/good")),
-    ]);
-    let text = std::fs::read_to_string(config.path()).unwrap();
-    let text = text.replacen(
-        "path = \"/path/to/bad\"\n",
-        "path = \"/path/to/bad\"\nproxy = \"not a valid proxy\"\n",
-        1,
-    );
-    std::fs::write(config.path(), text).unwrap();
-    config
+    Config::new()
+        .site("bad.com", "k1", "/path/to/bad")
+        .with("proxy", "not a valid proxy")
+        .site("good.com", "k2", "/path/to/good")
+        .write()
 }
 
 #[test]
 fn test_list_ignore_errors_skips_site_with_invalid_proxy() {
     // `-i` covers failures to build a site's client too.
-    let mut server = Server::new();
-    let good = server
+    let mut api = Api::new();
+    let good = api
         .mock("GET", "/list")
         .match_header("Authorization", "Bearer k2")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(single_file_list("good.html"))
+        .json(&listing([file("good.html", b"<p>good</p>")]))
         .create();
 
-    let config = bad_proxy_config();
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("--ignore-errors")
-        .arg("list")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert()
+    api.run(bad_proxy_config(), &["--ignore-errors", "list"])
         .success()
-        .stdout("Listing site good.com\n      10 B  good.html\n");
+        .stdout("Listing site good.com\n      11 B  good.html\n");
 
     good.assert();
 }
 
 #[test]
 fn test_list_without_ignore_errors_stops_at_site_with_invalid_proxy() {
-    let mut server = Server::new();
-    let any = server.mock("GET", "/list").expect(0).create();
+    let mut api = Api::new();
+    let any = api.mock("GET", "/list").expect(0).create();
 
-    let config = bad_proxy_config();
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("list")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().failure().stdout("");
+    api.run(bad_proxy_config(), &["list"]).failure().stdout("");
 
     any.assert();
 }
@@ -406,25 +246,17 @@ fn test_list_json_no_sites_prints_an_empty_object() {
 
 #[test]
 fn test_list_warns_about_deprecated_free_account_key() {
-    let mut server = Server::new();
-    let _list = server
+    let mut api = Api::new();
+    let _list = api
         .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(single_file_list("a.html"))
+        .json(&listing([file("a.html", b"<p>a</p>")]))
         .create();
 
-    let config = common::config_file("apikey", "/path/to/lorem");
-    let text = std::fs::read_to_string(config.path()).unwrap();
-    std::fs::write(config.path(), format!("{text}free_account = true\n")).unwrap();
-
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("list")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().success().stderr(contains(
+    let config = Config::new()
+        .site("lorem.com", "apikey", "/path/to/lorem")
+        .with("free_account", true)
+        .write();
+    api.run(&config, &["list"]).success().stderr(contains(
         "Site lorem.com: `free_account` is deprecated and ignored",
     ));
 }

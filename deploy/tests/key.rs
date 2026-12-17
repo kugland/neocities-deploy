@@ -16,86 +16,63 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-use mockito::Server;
+use common::{Api, Config, Reply};
 use predicates::str::{contains, starts_with};
 use serde_json::json;
-use std::collections::HashMap;
+use std::path::Path;
 
 mod common;
 
+/// The `auth` that the config file at `config` holds for `site`.
+fn saved_auth(config: &Path, site: &str) -> String {
+    let config: toml::Table = toml::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
+    config["site"][site]["auth"].as_str().unwrap().to_owned()
+}
+
+/// A config with the site `lorem.com`, logged in with a username and
+/// password.
+fn password_config() -> tempfile::NamedTempFile {
+    Config::new()
+        .site("lorem.com", "username:password", "/path/to/lorem")
+        .write()
+}
+
 #[test]
 fn test_key() {
-    let mut server = Server::new();
-
-    let mock = server
+    let mut api = Api::new();
+    // The key is asked for with the site's username and password.
+    let mock = api
         .mock("GET", "/key")
-        .match_header("Accept", "application/json")
-        .match_header("Accept-Charset", "utf-8")
         .match_header("Authorization", "Basic dXNlcm5hbWU6cGFzc3dvcmQ=")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            json!({ "result": "success", "api_key": "c6275ca833ac06c83926ccb00dff4c82" })
-                .to_string(),
-        )
+        .json(&json!({ "result": "success", "api_key": "c6275ca833ac06c83926ccb00dff4c82" }))
         .create();
 
-    let mut cmd = common::command();
-    let config = common::config_file("username:password", "/path/to/lorem");
-
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("-v")
-        .arg("key")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert()
+    let config = password_config();
+    api.run(&config, &["-v", "key"])
         .success()
         .stdout(starts_with("Getting API key for site lorem.com\n"));
 
     mock.assert();
-    drop(server);
-
-    let my_toml: HashMap<String, HashMap<String, HashMap<String, String>>> =
-        toml::from_str(&std::fs::read_to_string(config.path()).unwrap()).unwrap();
-
     assert_eq!(
-        my_toml["site"]["lorem.com"]["auth"],
+        saved_auth(config.path(), "lorem.com"),
         "c6275ca833ac06c83926ccb00dff4c82"
     );
 }
 
 #[test]
 fn test_key_error() {
-    let mut server = Server::new();
-
-    let mock = server
+    let mut api = Api::new();
+    let mock = api
         .mock("GET", "/key")
-        .match_header("Accept", "application/json")
-        .match_header("Accept-Charset", "utf-8")
         .match_header("Authorization", "Basic dXNlcm5hbWU6cGFzc3dvcmQ=")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            json!({
-                "result": "error",
-                "error_type": "invalid_auth",
-                "message": "invalid credentials - please check your username and password (or your api key)"
-            })
-            .to_string(),
+        .api_error(
+            "invalid_auth",
+            "invalid credentials - please check your username and password (or your api key)",
         )
         .create();
 
-    let mut cmd = common::command();
-    let config = common::config_file("username:password", "/path/to/lorem");
-
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("-v")
-        .arg("key")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert()
+    let config = password_config();
+    api.run(&config, &["-v", "key"])
         .failure()
         .stdout(starts_with("Getting API key for site lorem.com\n"))
         .stderr(contains(concat!(
@@ -104,57 +81,32 @@ fn test_key_error() {
         )));
 
     mock.assert();
-    drop(server);
-
-    let my_toml: HashMap<String, HashMap<String, HashMap<String, String>>> =
-        toml::from_str(&std::fs::read_to_string(config.path()).unwrap()).unwrap();
-
-    assert_eq!(my_toml["site"]["lorem.com"]["auth"], "username:password");
+    assert_eq!(saved_auth(config.path(), "lorem.com"), "username:password");
 }
 
 #[test]
 fn test_key_ignore_errors() {
-    let mut server = Server::new();
-
-    let mock = server
+    let mut api = Api::new();
+    let mock = api
         .mock("GET", "/key")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            json!({
-                "result": "error",
-                "error_type": "invalid_auth",
-                "message": "bad credentials"
-            })
-            .to_string(),
-        )
+        .api_error("invalid_auth", "bad credentials")
         .create();
 
-    let mut cmd = common::command();
-    let config = common::config_file("username:password", "/path/to/lorem");
-
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("--ignore-errors")
-        .arg("key")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().success();
+    let config = password_config();
+    api.run(&config, &["--ignore-errors", "key"]).success();
 
     mock.assert();
-
     // Auth should be unchanged because the error path skipped the rewrite.
-    let my_toml: HashMap<String, HashMap<String, HashMap<String, String>>> =
-        toml::from_str(&std::fs::read_to_string(config.path()).unwrap()).unwrap();
-    assert_eq!(my_toml["site"]["lorem.com"]["auth"], "username:password");
+    assert_eq!(saved_auth(config.path(), "lorem.com"), "username:password");
 }
 
 #[test]
 fn test_key_no_credentials_to_convert() {
     // Site already has an API key — nothing to do.
+    let config = Config::new()
+        .site("lorem.com", "alreadyanapikey", "/path/to/lorem")
+        .write();
     let mut cmd = common::command();
-    let config = common::config_file("alreadyanapikey", "/path/to/lorem");
-
     cmd.arg("key").arg("--config").arg(config.path());
     cmd.assert()
         .success()

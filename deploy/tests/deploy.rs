@@ -16,109 +16,75 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-use mockito::{Matcher, Server};
+use common::{Api, Config, Reply, dir, file, listing};
+use mockito::Matcher;
 use neocities_client::MAX_UPLOAD_SIZE;
-use sha1::{Digest, Sha1};
-use std::fmt::Write;
 use std::fs;
 
 mod common;
 
-fn sha1_hex(s: &[u8]) -> String {
-    Sha1::digest(s).iter().fold(String::new(), |mut hex, b| {
-        let _ = write!(hex, "{b:02x}");
-        hex
-    })
+/// Matches a `/delete` request for `path`.
+fn deleting(path: &str) -> Matcher {
+    Matcher::UrlEncoded("filenames[]".to_owned(), path.to_owned())
+}
+
+/// Matches a request whose body matches `regex`.
+fn body(regex: &str) -> Matcher {
+    Matcher::Regex(regex.to_owned())
 }
 
 #[test]
 fn test_deploy_uploads_and_deletes() {
-    // ----- local tree -----
     let local = tempfile::tempdir().unwrap();
     let keep = b"keep_content\n";
-    let changed_local = b"new content for changed\n";
-    let new_file = b"brand new file\n";
     fs::write(local.path().join("keep.txt"), keep).unwrap();
-    fs::write(local.path().join("changed.txt"), changed_local).unwrap();
+    fs::write(
+        local.path().join("changed.txt"),
+        b"new content for changed\n",
+    )
+    .unwrap();
     fs::create_dir(local.path().join("sub")).unwrap();
-    fs::write(local.path().join("sub").join("new.txt"), new_file).unwrap();
+    fs::write(
+        local.path().join("sub").join("new.txt"),
+        b"brand new file\n",
+    )
+    .unwrap();
 
-    let keep_sha = sha1_hex(keep);
-    let changed_remote_sha = sha1_hex(b"old content for changed\n");
-
-    // ----- mock server -----
-    let mut server = Server::new();
-    let list_body = format!(
-        r#"{{
-            "result": "success",
-            "files": [
-                {{ "path": "changed.txt", "is_directory": false, "size": 25,
-                   "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                   "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                   "sha1_hash": "{changed_remote_sha}" }},
-                {{ "path": "gone.txt", "is_directory": false, "size": 5,
-                   "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                   "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                   "sha1_hash": "00000000000000000000000000000000deadbeef" }},
-                {{ "path": "keep.txt", "is_directory": false, "size": 13,
-                   "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                   "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                   "sha1_hash": "{keep_sha}" }}
-            ]
-        }}"#
-    );
-    let list_mock = server
+    let mut api = Api::new();
+    let list = api
         .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(list_body)
+        .json(&listing([
+            file("changed.txt", b"old content for changed\n"),
+            file("gone.txt", b"gone\n"),
+            file("keep.txt", keep),
+        ]))
         .create();
-
-    let upload_changed = server
+    let upload_changed = api
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex("new content for changed".to_owned()))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .match_body(body("new content for changed"))
+        .succeeds()
         .expect(1)
         .create();
-
     // A nested file is uploaded under its path relative to the site root.
-    let upload_new = server
+    let upload_new = api
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex(
-            r#"(?s)name="sub/new\.txt".*brand new file"#.to_owned(),
-        ))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .match_body(body(r#"(?s)name="sub/new\.txt".*brand new file"#))
+        .succeeds()
         .expect(1)
         .create();
-
-    let delete_gone = server
+    let delete_gone = api
         .mock("POST", "/delete")
-        .match_body(Matcher::UrlEncoded(
-            "filenames[]".to_owned(),
-            "gone.txt".to_owned(),
-        ))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"deleted"}"#)
+        .match_body(deleting("gone.txt"))
+        .succeeds()
         .expect(1)
         .create();
 
-    let config = common::config_file("apikeyvalue", local.path());
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .write();
+    api.run(&config, &["-v", "deploy"]).success();
 
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("-v")
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().success();
-
-    list_mock.assert();
+    list.assert();
     upload_changed.assert();
     upload_new.assert();
     delete_gone.assert();
@@ -127,39 +93,22 @@ fn test_deploy_uploads_and_deletes() {
 #[test]
 fn test_deploy_no_changes_no_writes() {
     let local = tempfile::tempdir().unwrap();
-    let body = b"hello\n";
-    fs::write(local.path().join("only.txt"), body).unwrap();
+    let content = b"hello\n";
+    fs::write(local.path().join("only.txt"), content).unwrap();
 
-    let mut server = Server::new();
-    let list_mock = server
+    let mut api = Api::new();
+    let list = api
         .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(format!(
-            r#"{{
-                "result": "success",
-                "files": [
-                    {{ "path": "only.txt", "is_directory": false, "size": 6,
-                       "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                       "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                       "sha1_hash": "{}" }}
-                ]
-            }}"#,
-            sha1_hex(body)
-        ))
+        .json(&listing([file("only.txt", content)]))
         .create();
     // No upload/delete mocks: any call would 501 from mockito, failing the
     // run.
-    let config = common::config_file("apikeyvalue", local.path());
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .write();
+    api.run(&config, &["deploy"]).success();
 
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().success();
-    list_mock.assert();
+    list.assert();
 }
 
 #[test]
@@ -169,36 +118,25 @@ fn test_deploy_no_default_ignores_uploads_git_and_env() {
     fs::create_dir(local.path().join(".git")).unwrap();
     fs::write(local.path().join(".git").join("HEAD"), "ref: main\n").unwrap();
 
-    let mut server = Server::new();
-    let list_mock = server
-        .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","files":[]}"#)
-        .create();
-    let mut upload = |body: &str| {
-        server
-            .mock("POST", "/upload")
-            .match_body(Matcher::Regex(body.to_owned()))
-            .with_status(200)
-            .with_header("Content-Type", "application/json")
-            .with_body(r#"{"result":"success","message":"uploaded"}"#)
+    let mut api = Api::new();
+    let list = api.mock("GET", "/list").json(&listing([])).create();
+    let mut upload = |regex: &str| {
+        api.mock("POST", "/upload")
+            .match_body(body(regex))
+            .succeeds()
             .expect(1)
             .create()
     };
     let upload_env = upload(r#"(?s)name="\.env".*SECRET=1"#);
     let upload_head = upload(r#"(?s)name="\.git/HEAD".*ref: main"#);
-    let config = common::config_file("apikeyvalue", local.path());
 
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("deploy")
-        .arg("--no-default-ignores")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().success();
-    list_mock.assert();
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .write();
+    api.run(&config, &["deploy", "--no-default-ignores"])
+        .success();
+
+    list.assert();
     upload_env.assert();
     upload_head.assert();
 }
@@ -210,55 +148,37 @@ fn test_deploy_ignore_errors_continues_to_next_site_after_list_failure() {
     // not abort the whole run — ok.com should still get deployed.
     let broken_dir = tempfile::tempdir().unwrap();
     fs::write(broken_dir.path().join("whatever.txt"), b"content\n").unwrap();
-
     let ok_dir = tempfile::tempdir().unwrap();
-    let ok_content = b"brand new file\n";
-    fs::write(ok_dir.path().join("new.txt"), ok_content).unwrap();
+    fs::write(ok_dir.path().join("new.txt"), b"brand new file\n").unwrap();
 
-    let mut server = Server::new();
-    let broken_list_mock = server
+    let mut api = Api::new();
+    let broken_list = api
         .mock("GET", "/list")
-        .match_header("Authorization", "Basic YnJva2VuOnBhc3N3b3Jk") // broken:password
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"error","error_type":"invalid_auth","message":"bad creds"}"#)
+        .match_header("Authorization", "Bearer broken-key")
+        .api_error("invalid_auth", "bad creds")
         .create();
-
-    let ok_list_mock = server
+    let ok_list = api
         .mock("GET", "/list")
-        .match_header("Authorization", "Basic b2s6cGFzc3dvcmQ=") // ok:password
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","files":[]}"#)
+        .match_header("Authorization", "Bearer ok-key")
+        .json(&listing([]))
         .create();
-
-    let ok_upload_mock = server
+    let ok_upload = api
         .mock("POST", "/upload")
-        .match_header("Authorization", "Basic b2s6cGFzc3dvcmQ=") // ok:password
-        .match_body(Matcher::Regex("brand new file".to_owned()))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .match_header("Authorization", "Bearer ok-key")
+        .match_body(body("brand new file"))
+        .succeeds()
         .expect(1)
         .create();
 
-    let config = common::config_file_multi(&[
-        ("broken.com", "broken:password", broken_dir.path()),
-        ("ok.com", "ok:password", ok_dir.path()),
-    ]);
+    let config = Config::new()
+        .site("broken.com", "broken-key", broken_dir.path())
+        .site("ok.com", "ok-key", ok_dir.path())
+        .write();
+    api.run(&config, &["--ignore-errors", "deploy"]).success();
 
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("--ignore-errors")
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().success();
-
-    broken_list_mock.assert();
-    ok_list_mock.assert();
-    ok_upload_mock.assert();
+    broken_list.assert();
+    ok_list.assert();
+    ok_upload.assert();
 }
 
 #[test]
@@ -270,34 +190,20 @@ fn test_deploy_ignore_errors_continues_after_action_failure() {
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("new.txt"), b"brand new file\n").unwrap();
 
-    let mut server = Server::new();
-    let list_mock = server
-        .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","files":[]}"#)
-        .create();
-
-    let upload_mock = server
+    let mut api = Api::new();
+    let list = api.mock("GET", "/list").json(&listing([])).create();
+    let upload = api
         .mock("POST", "/upload")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"error","error_type":"too_large","message":"no space"}"#)
+        .api_error("too_large", "no space")
         .create();
 
-    let config = common::config_file("apikeyvalue", local.path());
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .write();
+    api.run(&config, &["--ignore-errors", "deploy"]).success();
 
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("--ignore-errors")
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert().success();
-
-    list_mock.assert();
-    upload_mock.assert();
+    list.assert();
+    upload.assert();
 }
 
 #[test]
@@ -308,35 +214,22 @@ fn test_deploy_without_ignore_errors_aborts_on_action_failure() {
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("new.txt"), b"brand new file\n").unwrap();
 
-    let mut server = Server::new();
-    let list_mock = server
-        .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","files":[]}"#)
-        .create();
-
-    let upload_mock = server
+    let mut api = Api::new();
+    let list = api.mock("GET", "/list").json(&listing([])).create();
+    let upload = api
         .mock("POST", "/upload")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"error","error_type":"too_large","message":"no space"}"#)
+        .api_error("too_large", "no space")
         .create();
 
-    let config = common::config_file("apikeyvalue", local.path());
-
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    cmd.assert()
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .write();
+    api.run(&config, &["deploy"])
         .failure()
         .stderr(predicates::str::contains("API error: no space (too_large)"));
 
-    list_mock.assert();
-    upload_mock.assert();
+    list.assert();
+    upload.assert();
 }
 
 #[test]
@@ -348,23 +241,6 @@ fn test_deploy_no_sites() {
     cmd.assert()
         .success()
         .stderr(predicates::str::contains("No sites to deploy."));
-}
-
-/// A `/list` response body with the given `(path, sha1)` file entries.
-fn list_body(files: &[(&str, &str)]) -> String {
-    let entries = files
-        .iter()
-        .map(|(path, sha)| {
-            format!(
-                r#"{{ "path": "{path}", "is_directory": false, "size": 1,
-                      "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                      "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                      "sha1_hash": "{sha}" }}"#
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    format!(r#"{{"result":"success","files":[{entries}]}}"#)
 }
 
 #[test]
@@ -383,70 +259,53 @@ fn test_deploy_warns_and_keeps_remote_copies_of_rejected_files() {
         .set_len(MAX_UPLOAD_SIZE + 1_000_000)
         .unwrap();
 
-    let mut server = Server::new();
-    let list = server
+    let mut api = Api::new();
+    let list = api
         .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(list_body(&[
-            ("big.bin", "00000000000000000000000000000000000b1b1b"),
-            ("gone.txt", "00000000000000000000000000000000deadbeef"),
-            ("prog.exe", &sha1_hex(b"old binary file\n")),
+        .json(&listing([
+            file("big.bin", b"old big file\n"),
+            file("gone.txt", b"gone\n"),
+            file("prog.exe", b"old binary file\n"),
         ]))
         .create();
-    let upload_txt = server
+    let upload_txt = api
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex("text file".to_owned()))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .match_body(body("text file"))
+        .succeeds()
         .expect(1)
         .create();
-    let upload_exe = server
+    let upload_exe = api
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex("binary file".to_owned()))
-        .with_status(400)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            r#"{"result":"error","error_type":"invalid_file_type",
-                "message":"prog.exe is not an allowed file type for free sites, supporter required"}"#,
+        .match_body(body("binary file"))
+        .api_error(
+            "invalid_file_type",
+            "prog.exe is not an allowed file type for free sites, supporter required",
         )
         .expect(1)
         .create();
-    let upload_big = server
+    let upload_big = api
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex("big\\.bin".to_owned()))
+        .match_body(body(r"big\.bin"))
         .expect(0)
         .create();
-    let delete_gone = server
+    let delete_gone = api
         .mock("POST", "/delete")
-        .match_body(Matcher::UrlEncoded(
-            "filenames[]".to_owned(),
-            "gone.txt".to_owned(),
-        ))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"deleted"}"#)
+        .match_body(deleting("gone.txt"))
+        .succeeds()
         .expect(1)
         .create();
-    let delete_rejected = server
+    let delete_rejected = api
         .mock("POST", "/delete")
-        .match_body(Matcher::Regex("prog\\.exe|big\\.bin".to_owned()))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"deleted"}"#)
+        .match_body(body(r"prog\.exe|big\.bin"))
+        .succeeds()
         .expect(0)
         .create();
 
-    let config = common::config_file("apikeyvalue", local.path());
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    let output = cmd.assert().success().get_output().clone();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .write();
+    let output = api.run(&config, &["deploy"]).success();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
 
     list.assert();
     upload_txt.assert();
@@ -483,47 +342,28 @@ fn test_deploy_warns_when_a_rejected_file_replaced_a_remote_directory() {
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("docs"), b"binary file\n").unwrap();
 
-    let mut server = Server::new();
-    let _list = server
+    let mut api = Api::new();
+    let _list = api
         .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            r#"{"result":"success","files":[
-                { "path": "docs", "is_directory": true,
-                  "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                  "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000" }
-            ]}"#,
-        )
+        .json(&listing([dir("docs")]))
         .create();
-    let delete_dir = server
+    let delete_dir = api
         .mock("POST", "/delete")
-        .match_body(Matcher::UrlEncoded(
-            "filenames[]".to_owned(),
-            "docs".to_owned(),
-        ))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"deleted"}"#)
+        .match_body(deleting("docs"))
+        .succeeds()
         .expect(1)
         .create();
-    let upload = server
+    let upload = api
         .mock("POST", "/upload")
-        .with_status(400)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"error","error_type":"invalid_file_type","message":"bad type"}"#)
+        .api_error("invalid_file_type", "bad type")
         .expect(1)
         .create();
 
-    let config = common::config_file("apikeyvalue", local.path());
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    let output = cmd.assert().success().get_output().clone();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .write();
+    let output = api.run(&config, &["deploy"]).success();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
 
     delete_dir.assert();
     upload.assert();
@@ -544,42 +384,27 @@ fn test_deploy_warns_when_a_rejected_file_failed_to_replace_a_remote_directory()
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("docs"), b"binary file\n").unwrap();
 
-    let mut server = Server::new();
-    let _list = server
+    let mut api = Api::new();
+    let _list = api
         .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(
-            r#"{"result":"success","files":[
-                { "path": "docs", "is_directory": true,
-                  "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
-                  "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000" }
-            ]}"#,
-        )
+        .json(&listing([dir("docs")]))
         .create();
-    let delete_dir = server
+    let delete_dir = api
         .mock("POST", "/delete")
         .with_status(500)
         .expect(1)
         .create();
-    let upload = server
+    let upload = api
         .mock("POST", "/upload")
-        .with_status(400)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"error","error_type":"invalid_file_type","message":"bad type"}"#)
+        .api_error("invalid_file_type", "bad type")
         .expect(1)
         .create();
 
-    let config = common::config_file("apikeyvalue", local.path());
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("--ignore-errors")
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    let output = cmd.assert().success().get_output().clone();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .write();
+    let output = api.run(&config, &["--ignore-errors", "deploy"]).success();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
 
     delete_dir.assert();
     upload.assert();
@@ -598,34 +423,21 @@ fn test_deploy_deprecated_free_account_key_is_ignored_and_warned() {
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("prog.exe"), b"binary file\n").unwrap();
 
-    let mut server = Server::new();
-    let _list = server
-        .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(list_body(&[]))
-        .create();
-    let upload_exe = server
+    let mut api = Api::new();
+    let _list = api.mock("GET", "/list").json(&listing([])).create();
+    let upload_exe = api
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex("binary file".to_owned()))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .match_body(body("binary file"))
+        .succeeds()
         .expect(1)
         .create();
 
-    let config = common::config_file("apikeyvalue", local.path());
-    let text = fs::read_to_string(config.path()).unwrap();
-    fs::write(config.path(), format!("{text}free_account = true\n")).unwrap();
-
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    let output = cmd.assert().success().get_output().clone();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .with("free_account", true)
+        .write();
+    let output = api.run(&config, &["deploy"]).success();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
 
     upload_exe.assert();
     assert!(
@@ -642,54 +454,38 @@ fn test_deploy_without_local_index_keeps_remote_index_and_goes_on() {
     let local = tempfile::tempdir().unwrap();
     fs::write(local.path().join("page.html"), b"page\n").unwrap();
 
-    let mut server = Server::new();
-    let list = server
+    let mut api = Api::new();
+    let list = api
         .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(list_body(&[
-            ("index.html", "00000000000000000000000000000000000001de"),
-            ("not_found.html", "000000000000000000000000000000000000404f"),
+        .json(&listing([
+            file("index.html", b"remote index\n"),
+            file("not_found.html", b"remote 404\n"),
         ]))
         .create();
     // The server never lets a site delete it, so it isn't even asked.
-    let delete_index = server
+    let delete_index = api
         .mock("POST", "/delete")
-        .match_body(Matcher::UrlEncoded(
-            "filenames[]".to_owned(),
-            "index.html".to_owned(),
-        ))
+        .match_body(deleting("index.html"))
         .expect(0)
         .create();
-    let delete_not_found = server
+    let delete_not_found = api
         .mock("POST", "/delete")
-        .match_body(Matcher::UrlEncoded(
-            "filenames[]".to_owned(),
-            "not_found.html".to_owned(),
-        ))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"deleted"}"#)
+        .match_body(deleting("not_found.html"))
+        .succeeds()
         .expect(1)
         .create();
-    let upload_page = server
+    let upload_page = api
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex("page".to_owned()))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .match_body(body("page"))
+        .succeeds()
         .expect(1)
         .create();
 
-    let config = common::config_file("apikeyvalue", local.path());
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    let output = cmd.assert().success().get_output().clone();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .write();
+    let output = api.run(&config, &["deploy"]).success();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
 
     list.assert();
     delete_index.assert();
@@ -721,48 +517,34 @@ fn test_deploy_skips_uploads_under_a_kept_index() {
     .unwrap();
     fs::write(local.path().join("zz.html"), b"after index\n").unwrap();
 
-    let mut server = Server::new();
-    let list = server
+    let mut api = Api::new();
+    let list = api
         .mock("GET", "/list")
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(list_body(&[(
-            "index.html",
-            "00000000000000000000000000000000000001de",
-        )]))
+        .json(&listing([file("index.html", b"remote index\n")]))
         .create();
     // The server never lets a site delete it, so it isn't even asked.
-    let delete_index = server
+    let delete_index = api
         .mock("POST", "/delete")
-        .match_body(Matcher::UrlEncoded(
-            "filenames[]".to_owned(),
-            "index.html".to_owned(),
-        ))
+        .match_body(deleting("index.html"))
         .expect(0)
         .create();
-    let upload_under_index = server
+    let upload_under_index = api
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex("under index".to_owned()))
+        .match_body(body("under index"))
         .expect(0)
         .create();
-    let upload_after = server
+    let upload_after = api
         .mock("POST", "/upload")
-        .match_body(Matcher::Regex("after index".to_owned()))
-        .with_status(200)
-        .with_header("Content-Type", "application/json")
-        .with_body(r#"{"result":"success","message":"uploaded"}"#)
+        .match_body(body("after index"))
+        .succeeds()
         .expect(1)
         .create();
 
-    let config = common::config_file("apikeyvalue", local.path());
-    let mut cmd = common::command();
-    cmd.arg("--api-url")
-        .arg(server.url())
-        .arg("deploy")
-        .arg("--config")
-        .arg(config.path());
-    let output = cmd.assert().success().get_output().clone();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let config = Config::new()
+        .site("lorem.com", "apikey", local.path())
+        .write();
+    let output = api.run(&config, &["deploy"]).success();
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
 
     list.assert();
     delete_index.assert();
