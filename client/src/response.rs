@@ -25,7 +25,7 @@ use serde_json::Value;
 use ureq::{Body, http::Response};
 
 /// Type for the response of the `/api/info` endpoint.
-#[derive(Deserialize, Serialize, Debug)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct Info {
     /// Name of the site
     pub sitename: String,
@@ -59,7 +59,7 @@ pub struct Info {
 /// *Note:* This represents a directory entry, which can be either a file or a
 /// directory. For files, all fields should be present; for directories,
 /// `size` and `sha1_hash` will be absent.
-#[derive(Deserialize, Serialize, Debug)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct ListEntry {
     /// Path of the file
     pub path: String,

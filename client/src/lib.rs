@@ -22,6 +22,7 @@ mod auth;
 mod client;
 mod error;
 mod extensions;
+mod multipart;
 
 pub mod response;
 pub use auth::Auth;
