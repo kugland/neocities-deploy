@@ -4,7 +4,6 @@
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
     flake-parts.url = "github:hercules-ci/flake-parts";
-    flake-compat.url = "https://flakehub.com/f/edolstra/flake-compat/1.tar.gz";
     devshell.url = "github:numtide/devshell";
   };
 
@@ -12,7 +11,6 @@
     flake-parts.lib.mkFlake {inherit inputs;} {
       imports = [
         inputs.devshell.flakeModule
-        ./nix/apps.nix
         ./nix/aur.nix
         ./nix/develop.nix
         ./nix/packages.nix

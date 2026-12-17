@@ -169,18 +169,18 @@ $ yay -S neocities-deploy
 #### nix-shell
 
 ```console
-$ nix-shell -p '(builtins.fetchTarball "https://github.com/kugland/neocities-deploy/tarball/master")'
+$ nix-shell -p '(import (builtins.fetchTarball "https://github.com/kugland/neocities-deploy/tarball/master") {})'
 ```
 
 #### NixOS / Home Manager
 
 ```nix
 # With NixOS
-environment.systemPackages = [ (import ((builtins.fetchGit {
+environment.systemPackages = [ (import (builtins.fetchGit {
   url = "https://github.com/kugland/neocities-deploy";
   ref = "master";
   rev = "dee923b2f1f8c927435d96a902b61b89f04d755e";
-}) + "/default.nix")).packages."${pkgs.system}".default ];
+}) { inherit pkgs; }) ];
 
 # For a single user:
 users.users.<user>.packages = [ ... ];
