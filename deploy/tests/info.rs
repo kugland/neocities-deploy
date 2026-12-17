@@ -39,18 +39,53 @@ fn info_body(sitename: &str) -> String {
     .to_string()
 }
 
+/// A free site that has every optional field empty.
+fn bare_info_body(sitename: &str) -> String {
+    json!({
+        "result": "success",
+        "info": {
+            "sitename": sitename,
+            "views": 0,
+            "hits": 0,
+            "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+            "last_updated": "Sun, 14 Feb 2016 03:04:00 -0000",
+            "domain": null,
+            "supporter": false,
+            "tags": []
+        }
+    })
+    .to_string()
+}
+
+fn api_error_body() -> String {
+    json!({
+        "result": "error",
+        "error_type": "invalid_auth",
+        "message": "bad credentials"
+    })
+    .to_string()
+}
+
 #[test]
 fn test_info() {
     let mut server = Server::new();
-    let mock = server
+    let alpha = server
         .mock("GET", "/info")
         .match_header("Authorization", "Bearer k1")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(info_body("lorem"))
+        .with_body(info_body("alpha"))
+        .create();
+    let beta = server
+        .mock("GET", "/info")
+        .match_header("Authorization", "Bearer k2")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(bare_info_body("beta"))
         .create();
 
-    let config = common::config_file("k1", "/path/to/lorem");
+    let p = std::path::Path::new("/path/to/site");
+    let config = common::config_file_multi(&[("alpha.com", "k1", p), ("beta.com", "k2", p)]);
     let mut cmd = common::command();
     cmd.arg("--api-url")
         .arg(server.url())
@@ -58,16 +93,54 @@ fn test_info() {
         .arg("--config")
         .arg(config.path());
     cmd.assert().success().stdout(
-        "Info for site lorem.com\n\
-         \x20 Site name:    lorem\n\
+        "Info for site alpha.com\n\
+         \x20 Site name:    alpha\n\
          \x20 Views:        1234\n\
          \x20 Hits:         5678\n\
          \x20 Created:      Sat, 13 Feb 2016 03:04:00 -0000\n\
          \x20 Last updated: none\n\
          \x20 Domain:       example.com\n\
          \x20 Supporter:    yes\n\
-         \x20 Tags:         art, music\n",
+         \x20 Tags:         art, music\n\
+         Info for site beta.com\n\
+         \x20 Site name:    beta\n\
+         \x20 Views:        0\n\
+         \x20 Hits:         0\n\
+         \x20 Created:      Sat, 13 Feb 2016 03:04:00 -0000\n\
+         \x20 Last updated: Sun, 14 Feb 2016 03:04:00 -0000\n\
+         \x20 Domain:       none\n\
+         \x20 Supporter:    no\n\
+         \x20 Tags:         none\n",
     );
+
+    alpha.assert();
+    beta.assert();
+}
+
+#[test]
+fn test_info_json_api_error_propagates() {
+    // Without --ignore-errors a failure aborts the command, and no partial
+    // JSON reaches stdout.
+    let mut server = Server::new();
+    let mock = server
+        .mock("GET", "/info")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(api_error_body())
+        .create();
+
+    let config = common::config_file("k1", "/path/to/lorem");
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("info")
+        .arg("--json")
+        .arg("--config")
+        .arg(config.path());
+    cmd.assert()
+        .failure()
+        .stdout("")
+        .stderr(contains("bad credentials"));
 
     mock.assert();
 }
@@ -89,14 +162,7 @@ fn test_info_json_skips_failed_site_with_ignore_errors() {
         .match_header("Authorization", "Bearer k2")
         .with_status(200)
         .with_header("Content-Type", "application/json")
-        .with_body(
-            json!({
-                "result": "error",
-                "error_type": "invalid_auth",
-                "message": "bad credentials"
-            })
-            .to_string(),
-        )
+        .with_body(api_error_body())
         .create();
 
     let p = std::path::Path::new("/path/to/site");

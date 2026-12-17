@@ -274,3 +274,49 @@ fn test_list_json_keys_entries_by_site() {
     alpha.assert();
     beta.assert();
 }
+
+#[test]
+fn test_list_json_skips_failed_site_with_ignore_errors() {
+    // stdout must stay one valid JSON object even when a site fails.
+    let mut server = Server::new();
+    let alpha = server
+        .mock("GET", "/list")
+        .match_header("Authorization", "Bearer k1")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(
+            json!({
+                "result": "error",
+                "error_type": "invalid_auth",
+                "message": "bad credentials"
+            })
+            .to_string(),
+        )
+        .create();
+    let beta = server
+        .mock("GET", "/list")
+        .match_header("Authorization", "Bearer k2")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(single_file_list("beta.html"))
+        .create();
+
+    let p = std::path::Path::new("/path/to/site");
+    let config = common::config_file_multi(&[("alpha.com", "k1", p), ("beta.com", "k2", p)]);
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("--ignore-errors")
+        .arg("list")
+        .arg("--json")
+        .arg("--config")
+        .arg(config.path());
+    let out = cmd.assert().success().stderr(contains("bad credentials"));
+
+    let stdout: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let sites: Vec<_> = stdout.as_object().unwrap().keys().collect();
+    assert_eq!(sites, ["beta.com"]);
+
+    alpha.assert();
+    beta.assert();
+}

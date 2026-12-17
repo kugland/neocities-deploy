@@ -17,14 +17,14 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use harness::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::assert_success;
 use crate::cli::{cli, write_config};
 
 #[test]
-fn info_json_reports_site() {
+fn info_json_reports_free_site() {
     let site = seed_site(SeedOptions::default());
     let dir = TempDir::new().unwrap();
     let config = write_config(dir.path(), &site.username, &site.api_key, dir.path());
@@ -35,4 +35,10 @@ fn info_json_reports_site() {
     let info = &json[&site.username];
     assert_eq!(info["sitename"], site.username.as_str());
     assert_eq!(info["supporter"], false);
+    assert_eq!(info["domain"], Value::Null);
+    assert_eq!(info["tags"], json!([]));
+    assert!(
+        info["created_at"].as_str().is_some_and(|s| !s.is_empty()),
+        "{json}"
+    );
 }
