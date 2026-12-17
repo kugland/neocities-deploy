@@ -9,11 +9,12 @@ pkgrel=1
 arch=('x86_64' 'i686' 'aarch64' 'armv7h')
 source=("$_pkgname::git+${url}#branch=master")
 sha256sums=('SKIP')
+depends=(glibc libgcc)
 makedepends=(cargo git)
 license=('GPL-3.0-or-later')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
-options=(!lto)
+options=(!lto !debug)
 
 prepare() {
     cd "$srcdir/$_pkgname"
