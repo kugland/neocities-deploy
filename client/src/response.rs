@@ -20,8 +20,9 @@
 //! the Neocities API.
 
 use crate::{Error, ErrorKind, Result};
-use serde::{Deserialize, Serialize, de::Error as SerdeError};
-use serde_json::Value;
+use serde::de::{DeserializeOwned, Error as SerdeError};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use ureq::{Body, http::Response};
 
 /// Type for the response of the `/api/info` endpoint.
@@ -77,84 +78,58 @@ pub struct ListEntry {
 
 /// Turn the outcome of an API request into the value of the response's
 /// `field`, logging any error at debug level.
-#[allow(clippy::result_large_err)]
+///
+/// If `field` is absent, `T` is deserialized from `null`, so an `Option`
+/// comes out as `None`; any other `T` gives a missing-field error.
 pub(crate) fn parse_response<T>(
     field: &'static str,
     response: std::result::Result<Response<Body>, ureq::Error>,
 ) -> Result<T>
 where
-    T: serde::de::DeserializeOwned,
+    T: DeserializeOwned,
 {
-    /// The basic response structure returned by the API. It contains a
-    /// `result` field that indicates whether the request was successful or
-    /// not, and gives the error kind and message in case of an error.
+    /// The structure every API response shares: `result` tells success from
+    /// error, and an error carries its kind and message.
     #[derive(Deserialize)]
-    #[serde(tag = "result")]
-    enum OuterResponse {
-        #[serde(rename = "success")]
-        Success,
-        #[serde(rename = "error")]
+    #[serde(tag = "result", rename_all = "lowercase")]
+    enum Envelope {
+        Success(Map<String, Value>),
         Error {
-            error_type: Option<String>,
+            error_type: Option<ErrorKind>,
             message: Option<String>,
         },
     }
 
-    let log_error = |e: &Error| log::debug!("{e}");
-    let mut res = response.map_err(Error::from).inspect_err(log_error)?;
-
-    // Save these for later.
-    let status = res.status().as_u16();
-    let status_text = res
-        .status()
-        .canonical_reason()
-        .unwrap_or("Unknown")
-        .to_owned();
-
-    serde_json::from_reader::<_, Value>(res.body_mut().as_reader()) // First, parse the JSON.
-        .map_err(Error::from)
-        .and_then(|json| {
-            // Let's first try to deserialize the outer response, which
-            // contains the type of the response (success or error) and the
-            // error type and message in case of an error.
-            let outer = serde_json::from_value::<OuterResponse>(json.clone())?;
-            match outer {
-                OuterResponse::Success => Ok(json), // Pass the JSON object to the next step.
-                OuterResponse::Error {
-                    // If the response is an error, return an `Error::Api`.
-                    error_type,
-                    message,
-                } => Err(Error::Api {
-                    kind: error_type
-                        .unwrap_or_default()
-                        .parse()
-                        .unwrap_or(ErrorKind::Unknown),
-                    message: message.unwrap_or("No error message provided".to_owned()),
-                }),
+    let read = || -> Result<T> {
+        let mut response = response?;
+        let code = response.status().as_u16();
+        let envelope = serde_json::from_reader(response.body_mut().as_reader());
+        match envelope {
+            Ok(Envelope::Success(mut fields)) => {
+                let value = fields.remove(field);
+                let missing = value.is_none();
+                serde_json::from_value(value.unwrap_or(Value::Null)).map_err(|e| {
+                    if missing {
+                        Error::Json(SerdeError::missing_field(field))
+                    } else {
+                        Error::Json(e)
+                    }
+                })
             }
-        })
-        .and_then(|json| {
-            // Now that we know the response is successful, let's try to
-            // deserialize the inner response, which contains the actual data
-            // we want.
-            json.get(field)
-                .ok_or_else(|| serde_json::Error::missing_field(field))
-                .and_then(|v| serde_json::from_value::<T>(v.clone()))
-                .map_err(Error::from)
-        })
-        .map_err(|err| {
-            // If we can't parse the error response from the API, return the
-            // status instead.
-            if matches!(err, Error::Json { .. }) && (400..=599).contains(&status) {
-                Error::Api {
-                    kind: ErrorKind::Status,
-                    message: format!("{status} {status_text}"),
-                }
-            } else {
-                err
-            }
-        })
-        .inspect_err(log_error)
+            Ok(Envelope::Error {
+                error_type,
+                message,
+            }) => Err(Error::Api {
+                kind: error_type.unwrap_or(ErrorKind::Other(String::new())),
+                message: message.unwrap_or_else(|| "No error message provided".to_owned()),
+            }),
+            // The body isn't an API response; for an error status, the
+            // status says more than the JSON error.
+            Err(_) if (400..=599).contains(&code) => Err(Error::Status { code }),
+            Err(e) => Err(Error::Json(e)),
+        }
+    };
+    read().inspect_err(|e| log::debug!("{e}"))
 }
 
 #[cfg(test)]
@@ -225,21 +200,16 @@ mod tests {
         // valid JSON object, and the status code is not 4xx or 5xx.
         let res = make_response(200, "not json");
         let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
-        assert!(matches!(err, Error::Json { .. }));
+        assert!(matches!(err, Error::Json(_)));
     }
 
     #[test]
     fn parse_invalid_json_error() {
-        // Here we should get an `Error::Api` with `kind` set to
-        // `ErrorKind::Status`, since the response is not a valid JSON object,
-        // and the status code is 4xx or 5xx.
+        // The status is an error and the body isn't JSON, so the status is
+        // all there is to report.
         let res = make_response(401, "not json");
         let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
-        let Error::Api { message, kind } = err else {
-            panic!("Expected an Error::Api {{ .. }}, got {err:?}");
-        };
-        assert_eq!(kind, ErrorKind::Status);
-        assert_eq!(message, "401 Unauthorized");
+        assert!(matches!(err, Error::Status { code: 401 }), "{err:?}");
     }
 
     #[test]
@@ -248,7 +218,7 @@ mod tests {
         // fails.
         let res = make_response(200, r#"{ "foobar": "baz" }"#);
         let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
-        assert!(matches!(err, Error::Json { .. }));
+        assert!(matches!(err, Error::Json(_)));
     }
 
     #[test]
@@ -256,25 +226,37 @@ mod tests {
         // result=success but the requested field is absent.
         let res = make_response(200, r#"{ "result": "success", "other_field": "hello" }"#);
         let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
-        assert!(matches!(err, Error::Json { .. }));
+        let Error::Json(err) = err else {
+            panic!("Expected Error::Json, got {err:?}");
+        };
+        assert_eq!(err.to_string(), "missing field `foobar`");
+    }
+
+    #[test]
+    fn parse_missing_optional_field_is_none() {
+        // Upload and delete read `message` only to log it, so its absence
+        // must not turn a success into an error.
+        let res = make_response(200, r#"{ "result": "success" }"#);
+        let message = parse_response::<Option<String>>("message", Ok(res)).unwrap();
+        assert_eq!(message, None);
     }
 
     #[test]
     fn parse_error_with_missing_error_type_and_message() {
         // result=error but neither error_type nor message present →
-        // kind=Unknown, default msg.
+        // an empty `Other` kind and a default message.
         let res = make_response(200, r#"{ "result": "error" }"#);
         let err = parse_response::<String>("foobar", Ok(res)).unwrap_err();
         let Error::Api { message, kind } = err else {
             panic!("Expected Error::Api, got {err:?}");
         };
-        assert_eq!(kind, ErrorKind::Unknown);
+        assert_eq!(kind, ErrorKind::Other(String::new()));
         assert_eq!(message, "No error message provided");
     }
 
     #[test]
     fn parse_error_with_unknown_error_type() {
-        // Unknown error_type string → falls back to ErrorKind::Unknown.
+        // An unknown error_type is kept as it was sent.
         let res = make_response(
             200,
             r#"{ "result": "error", "error_type": "made_up", "message": "hi" }"#,
@@ -283,16 +265,16 @@ mod tests {
         let Error::Api { message, kind } = err else {
             panic!("Expected Error::Api, got {err:?}");
         };
-        assert_eq!(kind, ErrorKind::Unknown);
+        assert_eq!(kind, ErrorKind::Other("made_up".to_owned()));
         assert_eq!(message, "hi");
     }
 
     #[test]
     fn parse_transport_error() {
         let err = parse_response::<String>("foobar", Err(ureq::Error::ConnectionFailed));
-        assert!(matches!(
-            err,
-            Err(Error::Transport(ureq::Error::ConnectionFailed))
-        ));
+        let Err(Error::Transport(err)) = err else {
+            panic!("Expected Error::Transport, got {err:?}");
+        };
+        assert!(matches!(*err, ureq::Error::ConnectionFailed), "{err:?}");
     }
 }

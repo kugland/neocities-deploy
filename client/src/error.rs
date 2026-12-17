@@ -18,46 +18,76 @@
 
 //! This module contains the types used for error handling in this crate.
 
-use parse_display::{Display, FromStr};
+use parse_display::Display;
+use serde::Deserialize;
 use thiserror::Error as ThisError;
 
 #[derive(ThisError, Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// Transport errors returned by [`ureq`].
     #[error("Transport error: {0}")]
-    Transport(#[from] ureq::Error),
+    Transport(#[from] Box<ureq::Error>),
 
     /// Errors when deserializing JSON.
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
-    /// API error are the errors returned as part of a JSON response body from
-    /// the API.
+    /// An error the API returned as part of a JSON response body.
     #[error("API error: {message} ({kind})")]
     Api {
+        /// The kind of error, from the response's `error_type`.
+        kind: ErrorKind,
         /// The error message returned by the API.
         message: String,
-        /// The kind of error returned by the API.
-        kind: ErrorKind,
     },
+
+    /// The server answered with a 4xx or 5xx status and a body that isn't a
+    /// JSON error, for instance an HTML error page from a proxy.
+    #[error("HTTP error: {}", status_line(*code))]
+    Status {
+        /// The HTTP status code.
+        code: u16,
+    },
+
+    /// A path given to [`Client::upload`](crate::Client::upload) can't be
+    /// uploaded: it is empty, or contains control characters or
+    /// backslashes. No request was sent.
+    #[error("Invalid upload path: {0:?}")]
+    InvalidPath(String),
 }
 
-/// Kinds of error returned by the API.
+impl From<ureq::Error> for Error {
+    fn from(error: ureq::Error) -> Self {
+        Self::Transport(Box::new(error))
+    }
+}
+
+/// `code` followed by its reason phrase, if it has one.
+fn status_line(code: u16) -> String {
+    match ureq::http::StatusCode::from_u16(code)
+        .ok()
+        .and_then(|status| status.canonical_reason())
+    {
+        Some(reason) => format!("{code} {reason}"),
+        None => code.to_string(),
+    }
+}
+
+/// Kinds of error returned by the API, from the `error_type` of its JSON
+/// error responses.
 ///
 /// These errors are not clearly documented by the API, this list is a
 /// reverse-engineered list of errors returned by the API.
 ///
-/// [`ErrorKind::Status`] is not returned as part of a JSON response body, but
-/// is instead generated when the server returns a 4xx or 5xx status code and
-/// we can't parse the response as JSON.
-///
-/// The API kinds are the error types that the endpoints this client calls
+/// The named kinds are the error types that the endpoints this client calls
 /// (`upload`, `delete`, `info`, `list` and `key`) can return. Other error
-/// types parse as [`ErrorKind::Unknown`].
+/// types come through as [`ErrorKind::Other`].
 ///
 /// The server checks every file of an upload before storing any, so an upload
 /// error means none of the files in that request were stored.
-#[derive(Display, FromStr, Debug, PartialEq)]
+#[derive(Deserialize, Display, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 #[display(style = "snake_case")]
 #[non_exhaustive]
 pub enum ErrorKind {
@@ -117,13 +147,11 @@ pub enum ErrorKind {
     /// The API call doesn't exist (for instance, because the base URL is
     /// wrong).
     NotFound,
-    /// Server returned a 4xx/5xx status code and we couldn't parse the
-    /// response as JSON.
-    #[from_str(ignore)]
-    Status,
-    /// An unknown error occurred.
-    #[from_str(ignore)]
-    Unknown,
+    /// An `error_type` this client doesn't know, as the server sent it
+    /// (empty if the server sent none).
+    #[serde(untagged)]
+    #[display("{0}")]
+    Other(String),
 }
 
 /// The result type used by this crate.
@@ -132,10 +160,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// The `error_type` strings the server sends, and the kind each parses
     /// to. A typo here would turn that server error into
-    /// [`ErrorKind::Unknown`].
+    /// [`ErrorKind::Other`].
     const SERVER_ERROR_TYPES: &[(&str, ErrorKind)] = &[
         ("site_not_found", ErrorKind::SiteNotFound),
         ("invalid_auth", ErrorKind::InvalidAuth),
@@ -165,25 +194,30 @@ mod tests {
     #[test]
     fn server_error_types_parse_to_their_kinds_and_display_back() {
         for (wire, kind) in SERVER_ERROR_TYPES {
-            assert_eq!(wire.parse::<ErrorKind>().as_ref(), Ok(kind), "{wire}");
+            let parsed: ErrorKind = serde_json::from_value(json!(wire)).unwrap();
+            assert_eq!(&parsed, kind, "{wire}");
             assert_eq!(kind.to_string(), *wire);
         }
     }
 
     #[test]
-    fn client_side_kinds_are_never_parsed_from_the_server() {
-        // A server `error_type` of "status" or "unknown" must not pose as an
-        // error the client generated itself.
-        assert!("status".parse::<ErrorKind>().is_err());
-        assert!("unknown".parse::<ErrorKind>().is_err());
+    fn unknown_error_type_is_kept_as_other() {
+        let parsed: ErrorKind = serde_json::from_value(json!("made_up")).unwrap();
+        assert_eq!(parsed, ErrorKind::Other("made_up".to_owned()));
+        assert_eq!(parsed.to_string(), "made_up");
     }
 
     #[test]
-    fn api_error_display_format() {
-        let e = Error::Api {
-            message: "boom".to_owned(),
+    fn display_formats() {
+        let api = Error::Api {
             kind: ErrorKind::InvalidAuth,
+            message: "boom".to_owned(),
         };
-        assert_eq!(e.to_string(), "API error: boom (invalid_auth)");
+        assert_eq!(api.to_string(), "API error: boom (invalid_auth)");
+        assert_eq!(
+            Error::Status { code: 503 }.to_string(),
+            "HTTP error: 503 Service Unavailable"
+        );
+        assert_eq!(Error::Status { code: 599 }.to_string(), "HTTP error: 599");
     }
 }

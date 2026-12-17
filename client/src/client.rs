@@ -20,7 +20,7 @@
 
 use crate::multipart::{encode_multipart_form, is_valid_upload_path};
 use crate::response::{Info, ListEntry, parse_response};
-use crate::{Auth, Error, ErrorKind, Result};
+use crate::{Auth, Error, Result};
 use ureq::typestate::{WithBody, WithoutBody};
 use ureq::{Agent, RequestBuilder};
 
@@ -35,7 +35,7 @@ const DEFAULT_USER_AGENT: &str = concat!("neocities_client/", env!("CARGO_PKG_VE
 /// Mirrors `Site::MAX_FILE_SIZE` in `models/site.rb` of
 /// <https://github.com/neocities/neocities>. The server applies it to the
 /// total size of an upload request, not to each of its files, and answers
-/// [`ErrorKind::TooLarge`] when it's exceeded.
+/// [`ErrorKind::TooLarge`](crate::ErrorKind::TooLarge) when it's exceeded.
 pub const MAX_UPLOAD_SIZE: u64 = 100_000_000;
 
 /// Client for the Neocities API.
@@ -58,7 +58,6 @@ pub struct Client {
     auth: Auth,
 }
 
-#[allow(clippy::result_large_err)]
 impl Client {
     /// Create a client that authenticates with `auth`, talks to
     /// `https://neocities.org/api`, and identifies itself as
@@ -110,13 +109,15 @@ impl Client {
     /// # Errors
     ///
     /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
-    /// the API returns an error (or a 4xx/5xx status without a JSON body),
-    /// and [`Error::Json`] if a successful response can't be parsed.
+    /// the API returns an error, [`Error::Status`] for a 4xx/5xx status
+    /// without a JSON error, and [`Error::Json`] if a successful response
+    /// can't be parsed.
     pub fn delete(&self, paths: &[&str]) -> Result<()> {
         log::trace!("Deleting files {paths:?}");
         let form = paths.iter().map(|path| ("filenames[]", *path));
-        let message: String = parse_response("message", self.post("delete").send_form(form))?;
-        log::trace!("{message}");
+        let message: Option<String> =
+            parse_response("message", self.post("delete").send_form(form))?;
+        log::trace!("{message:?}");
         Ok(())
     }
 
@@ -125,8 +126,9 @@ impl Client {
     /// # Errors
     ///
     /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
-    /// the API returns an error (or a 4xx/5xx status without a JSON body),
-    /// and [`Error::Json`] if a successful response can't be parsed.
+    /// the API returns an error, [`Error::Status`] for a 4xx/5xx status
+    /// without a JSON error, and [`Error::Json`] if a successful response
+    /// can't be parsed.
     pub fn info(&self) -> Result<Info> {
         log::trace!("Getting website info");
         let info = parse_response("info", self.get("info").call())?;
@@ -139,8 +141,9 @@ impl Client {
     /// # Errors
     ///
     /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
-    /// the API returns an error (or a 4xx/5xx status without a JSON body),
-    /// and [`Error::Json`] if a successful response can't be parsed.
+    /// the API returns an error, [`Error::Status`] for a 4xx/5xx status
+    /// without a JSON error, and [`Error::Json`] if a successful response
+    /// can't be parsed.
     pub fn key(&self) -> Result<String> {
         log::trace!("Getting API key");
         let key = parse_response("api_key", self.get("key").call())?;
@@ -153,8 +156,9 @@ impl Client {
     /// # Errors
     ///
     /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
-    /// the API returns an error (or a 4xx/5xx status without a JSON body),
-    /// and [`Error::Json`] if a successful response can't be parsed.
+    /// the API returns an error, [`Error::Status`] for a 4xx/5xx status
+    /// without a JSON error, and [`Error::Json`] if a successful response
+    /// can't be parsed.
     pub fn list(&self) -> Result<Vec<ListEntry>> {
         log::trace!("Listing files");
         let list = parse_response("files", self.get("list").call())?;
@@ -182,11 +186,12 @@ impl Client {
     /// # Errors
     ///
     /// Returns [`Error::Transport`] if the request fails, [`Error::Api`] if
-    /// the API returns an error (or a 4xx/5xx status without a JSON body),
-    /// and [`Error::Json`] if a successful response can't be parsed.
+    /// the API returns an error, [`Error::Status`] for a 4xx/5xx status
+    /// without a JSON error, and [`Error::Json`] if a successful response
+    /// can't be parsed.
     ///
-    /// Returns [`Error::Api`] with [`ErrorKind::InvalidFilename`], without
-    /// sending any request, if a path is not a valid upload path.
+    /// Returns [`Error::InvalidPath`], without sending any request, if a path
+    /// is empty or contains control characters or backslashes.
     pub fn upload(&self, files: &[(&str, &[u8])]) -> Result<()> {
         // `log` evaluates the arguments only when the level is enabled.
         log::trace!(
@@ -194,15 +199,12 @@ impl Client {
             files.iter().map(|(name, _)| name).collect::<Vec<_>>()
         );
         if let Some((name, _)) = files.iter().find(|(name, _)| !is_valid_upload_path(name)) {
-            return Err(Error::Api {
-                message: format!("{name:?} is not a valid filename"),
-                kind: ErrorKind::InvalidFilename,
-            });
+            return Err(Error::InvalidPath((*name).to_owned()));
         }
         let (content_type, post_body) = encode_multipart_form(files);
         let request = self.post("upload").header("Content-Type", &content_type);
-        let message: String = parse_response("message", request.send(&post_body[..]))?;
-        log::trace!("{message}");
+        let message: Option<String> = parse_response("message", request.send(&post_body[..]))?;
+        log::trace!("{message:?}");
         Ok(())
     }
 

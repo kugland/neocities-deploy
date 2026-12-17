@@ -230,6 +230,21 @@ fn upload() {
     mock.assert();
 }
 
+/// The client reads `message` only to log it, so a success without one is
+/// still a success.
+#[test]
+fn upload_and_delete_succeed_without_a_message() {
+    let mut server = Server::new();
+    let success = json!({ "result": "success" });
+    let upload = reply(api_mock(&mut server, "POST", "/upload"), 200, &success).create();
+    let delete = reply(api_mock(&mut server, "POST", "/delete"), 200, &success).create();
+    let client = client(&server);
+    client.upload(&[("a.txt", b"x")]).unwrap();
+    client.delete(&["a.txt"]).unwrap();
+    upload.assert();
+    delete.assert();
+}
+
 #[test]
 fn upload_rejects_invalid_paths_without_sending_a_request() {
     // The mock server has no routes, so any request would produce a
@@ -239,13 +254,7 @@ fn upload_rejects_invalid_paths_without_sending_a_request() {
     for bad in ["a\nb.txt", "a\rb.txt", "a\\b.txt"] {
         let err = client.upload(&[("ok.txt", b"x"), (bad, b"x")]).unwrap_err();
         assert!(
-            matches!(
-                err,
-                Error::Api {
-                    kind: ErrorKind::InvalidFilename,
-                    ..
-                }
-            ),
+            matches!(&err, Error::InvalidPath(p) if p == bad),
             "{bad:?}: {err:?}"
         );
     }
@@ -288,7 +297,7 @@ fn json_error_with_4xx_status_is_api_error_whatever_the_agent() {
 }
 
 #[test]
-fn list_5xx_non_json_returns_status_kind() {
+fn list_5xx_non_json_is_status_error() {
     let mut server = Server::new();
     let mock = server
         .mock("GET", "/list")
@@ -297,9 +306,5 @@ fn list_5xx_non_json_returns_status_kind() {
         .create();
     let err = client(&server).list().unwrap_err();
     mock.assert();
-    let Error::Api { kind, message } = err else {
-        panic!("expected Error::Api, got {err:?}");
-    };
-    assert_eq!(kind, ErrorKind::Status);
-    assert!(message.starts_with("503 "));
+    assert!(matches!(err, Error::Status { code: 503 }), "{err:?}");
 }
