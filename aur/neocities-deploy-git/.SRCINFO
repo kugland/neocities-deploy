@@ -15,6 +15,7 @@ pkgbase = neocities-deploy-git
 	provides = neocities-deploy
 	conflicts = neocities-deploy
 	options = !lto
+	options = !debug
 	source = neocities-deploy::git+https://github.com/kugland/neocities-deploy#branch=master
 	sha256sums = SKIP
 
