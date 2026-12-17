@@ -34,7 +34,7 @@ pub enum Error {
     Json(#[from] serde_json::Error),
 
     /// An error the API returned as part of a JSON response body.
-    #[error("API error: {message} ({kind})")]
+    #[error("API error: {message}{}", kind_suffix(kind))]
     Api {
         /// The kind of error, from the response's `error_type`.
         kind: ErrorKind,
@@ -60,6 +60,15 @@ pub enum Error {
 impl From<ureq::Error> for Error {
     fn from(error: ureq::Error) -> Self {
         Self::Transport(Box::new(error))
+    }
+}
+
+/// ` (kind)` to follow an API error's message, or nothing if the server sent
+/// no `error_type`.
+fn kind_suffix(kind: &ErrorKind) -> String {
+    match kind {
+        ErrorKind::Other(wire) if wire.is_empty() => String::new(),
+        kind => format!(" ({kind})"),
     }
 }
 
@@ -214,6 +223,11 @@ mod tests {
             message: "boom".to_owned(),
         };
         assert_eq!(api.to_string(), "API error: boom (invalid_auth)");
+        let untyped = Error::Api {
+            kind: ErrorKind::Other(String::new()),
+            message: "boom".to_owned(),
+        };
+        assert_eq!(untyped.to_string(), "API error: boom");
         assert_eq!(
             Error::Status { code: 503 }.to_string(),
             "HTTP error: 503 Service Unavailable"

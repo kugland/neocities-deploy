@@ -66,6 +66,33 @@ fn delete() {
 }
 
 #[test]
+fn delete_error() {
+    let mut server = Server::new();
+    let mock = reply(
+        api_mock(&mut server, "POST", "/delete"),
+        200,
+        &json!({
+            "result": "error",
+            "error_type": "missing_files",
+            "message": "hello.txt was not found on your site, canceled deleting"
+        }),
+    )
+    .create();
+    let err = client(&server).delete(&["hello.txt"]).unwrap_err();
+    mock.assert();
+    assert!(
+        matches!(
+            &err,
+            Error::Api {
+                kind: ErrorKind::MissingFiles,
+                message,
+            } if message == "hello.txt was not found on your site, canceled deleting"
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
 #[allow(deprecated)] // `latest_ipfs_hash`
 fn info() {
     let mut server = Server::new();
@@ -121,6 +148,33 @@ fn key() {
     let key = client(&server).key().unwrap();
     mock.assert();
     assert_eq!(key, "c6275ca833ac06c83926ccb00dff4c82");
+}
+
+#[test]
+fn key_error() {
+    let mut server = Server::new();
+    let mock = reply(
+        api_mock(&mut server, "GET", "/key"),
+        200,
+        &json!({
+            "result": "error",
+            "error_type": "invalid_auth",
+            "message": "invalid credentials - please check your username and password (or your api key)"
+        }),
+    )
+    .create();
+    let err = client(&server).key().unwrap_err();
+    mock.assert();
+    assert!(
+        matches!(
+            &err,
+            Error::Api {
+                kind: ErrorKind::InvalidAuth,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
 }
 
 #[test]
