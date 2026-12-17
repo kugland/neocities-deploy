@@ -8,7 +8,7 @@
 }:
 rustPlatform.buildRustPackage {
   pname = "neocities-deploy";
-  inherit ((builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package) version;
+  inherit ((lib.importTOML ../Cargo.toml).workspace.package) version;
   cargoLock.lockFile = ../Cargo.lock;
   # Only what the build reads, so commits that touch docs, CI or packaging
   # keep the same store path (and stay cached on Cachix). Cargo reads every
@@ -30,11 +30,16 @@ rustPlatform.buildRustPackage {
   buildInputs = [aws-lc];
   # mockito binds 127.0.0.1; the Darwin sandbox blocks loopback by default.
   __darwinAllowLocalNetworking = true;
-  meta = with lib; {
-    description = "A command-line tool for deploying your Neocities site";
-    homepage = "https://github.com/kugland/neocities-deploy";
-    license = licenses.gpl3;
-    maintainers = [maintainers.kugland];
-    mainProgram = "neocities-deploy";
-  };
+  # Description and URL come from Cargo, like the version above.
+  meta = let
+    workspace = (lib.importTOML ../Cargo.toml).workspace.package;
+    crate = (lib.importTOML ../deploy/Cargo.toml).package;
+  in
+    with lib; {
+      inherit (crate) description;
+      homepage = workspace.repository;
+      license = licenses.gpl3Plus;
+      maintainers = [maintainers.kugland];
+      mainProgram = "neocities-deploy";
+    };
 }

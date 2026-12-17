@@ -8,6 +8,8 @@ pkgver=0.1.31
 pkgrel=1
 arch=('x86_64' 'i686' 'aarch64' 'armv7h')
 license=('GPL-3.0-or-later')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
 source=("$_pkgname-$pkgver.tar.gz::${url}/archive/refs/tags/v$pkgver.tar.gz") # For README.md
 source_x86_64=("$_pkgname-$pkgver-bin-x86_64.tar.gz::${url}/releases/download/v$pkgver/$_pkgname-Linux-x86_64-musl.tar.gz")
 source_i686=("$_pkgname-$pkgver-bin-i686.tar.gz::${url}/releases/download/v$pkgver/$_pkgname-Linux-i686-musl.tar.gz")
@@ -23,5 +25,5 @@ package() {
     cd "$srcdir"
     install -Dm0755 -t "$pkgdir/usr/bin/" neocities-deploy
     cd "$srcdir/$_pkgname-$pkgver"
-    install -Dm0644 -t "$pkgdir/usr/doc/$_pkgname/" README.md
+    install -Dm0644 -t "$pkgdir/usr/share/doc/$_pkgname/" README.md
 }

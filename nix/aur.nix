@@ -60,9 +60,14 @@
               export GIT_WORK_TREE=.
               git add PKGBUILD .SRCINFO
               VERSION="$(source PKGBUILD; echo $pkgver)"
-              git commit -m "Update to version $VERSION" \
-                && git push origin master \
-                || echo "No changes to commit"
+              # Only "nothing staged" is skippable; a failed commit or push
+              # must fail the job.
+              if git diff --cached --quiet; then
+                echo "$dir: no changes to commit"
+              else
+                git commit -m "Update to version $VERSION"
+                git push origin master
+              fi
               rm -rf .git
             ); done
           '');
