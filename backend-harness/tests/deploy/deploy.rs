@@ -115,7 +115,9 @@ fn free_site_rejected_type_is_skipped() {
     let expected: BTreeSet<String> = ["index.html", "style.css"].map(String::from).into();
     assert_eq!(remote_paths(&site.client()), expected);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("tool.exe"), "{stderr}");
+    // `Action: upload tool.exe` is logged either way; only this line shows
+    // the server refused it.
+    assert!(stderr.contains(r#"Server rejected "tool.exe""#), "{stderr}");
 }
 
 #[test]
