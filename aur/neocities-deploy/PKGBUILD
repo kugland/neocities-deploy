@@ -9,6 +9,7 @@ pkgrel=1
 arch=('x86_64' 'i686' 'aarch64' 'armv7h')
 source=("$_pkgname-$pkgver.tar.gz::${url}/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('4dc88d862d30a90456dd63790397eaef1ed7c229fd55c9d0d517e0b695beb5c4')
+depends=(glibc libgcc)
 makedepends=(cargo)
 license=('GPL-3.0-or-later')
 options=(!lto)
