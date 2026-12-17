@@ -222,3 +222,55 @@ fn test_list_rejects_plain_http_api_url_off_loopback() {
         "invalid value 'http://neocities.invalid/api' for '--api-url <URL>'",
     ));
 }
+
+#[test]
+fn test_list_json_keys_entries_by_site() {
+    let mut server = Server::new();
+    let alpha = server
+        .mock("GET", "/list")
+        .match_header("Authorization", "Bearer k1")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(single_file_list("alpha.html"))
+        .create();
+    let beta = server
+        .mock("GET", "/list")
+        .match_header("Authorization", "Bearer k2")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(single_file_list("beta.html"))
+        .create();
+
+    let p = std::path::Path::new("/path/to/site");
+    let config = common::config_file_multi(&[("alpha.com", "k1", p), ("beta.com", "k2", p)]);
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("list")
+        .arg("--json")
+        .arg("--config")
+        .arg(config.path());
+    let out = cmd.assert().success();
+
+    let entry = |path: &str| {
+        json!({
+            "path": path,
+            "is_directory": false,
+            "created_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+            "updated_at": "Sat, 13 Feb 2016 03:04:00 -0000",
+            "size": 10,
+            "sha1_hash": "0000000000000000000000000000000000000000"
+        })
+    };
+    let stdout: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(
+        stdout,
+        json!({
+            "alpha.com": [entry("alpha.html")],
+            "beta.com": [entry("beta.html")]
+        })
+    );
+
+    alpha.assert();
+    beta.assert();
+}

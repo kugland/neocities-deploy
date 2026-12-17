@@ -16,25 +16,33 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
+use super::print_json;
 use crate::{params::Params, trees};
 use anyhow::Result;
 use bytesize::ByteSize;
+use indexmap::IndexMap;
 
-/// List files on the site(s).
-pub fn list(params: &Params) -> Result<()> {
+pub fn list(params: &Params, json: bool) -> Result<()> {
+    let mut by_site = IndexMap::new();
     for (name, site) in params.sites()? {
-        println!("Listing site {name}");
+        if !json {
+            println!("Listing site {name}");
+        }
         let client = site.build_client(params.api_url.as_deref())?;
-        let list = client.list().or_else(|e| {
-            if params.ignore_errors {
+        let mut list = match client.list() {
+            Ok(list) => list,
+            Err(e) if params.ignore_errors => {
                 log::error!("{e}");
-                Ok(vec![])
-            } else {
-                Err(e)
+                continue;
             }
-        })?;
-        let remote = trees::remote_tree(&list)?;
-        for entry in remote {
+            Err(e) => return Err(e.into()),
+        };
+        if json {
+            list.sort_by(|a, b| a.path.cmp(&b.path));
+            by_site.insert(name, list);
+            continue;
+        }
+        for entry in trees::remote_tree(&list)? {
             let (size, path) = if let Some(info) = entry.info {
                 (format!("{}", ByteSize(info.size)), entry.path)
             } else {
@@ -42,6 +50,9 @@ pub fn list(params: &Params) -> Result<()> {
             };
             println!("{size:>10}  {path}");
         }
+    }
+    if json {
+        print_json(&by_site)?;
     }
     Ok(())
 }

@@ -65,8 +65,18 @@ pub enum Command {
     Config,
     /// Replace credentials with API keys in the config file.
     Key,
+    /// Show information about the site(s).
+    Info {
+        /// Print the information as JSON, keyed by site name.
+        #[clap(long)]
+        json: bool,
+    },
     /// List files on the site(s).
-    List,
+    List {
+        /// Print the file list as JSON, keyed by site name.
+        #[clap(long)]
+        json: bool,
+    },
     /// Deploy local files to the site(s).
     Deploy,
 }
@@ -447,7 +457,7 @@ mod tests {
             api_url: None,
             verbose,
             quiet,
-            command: Command::List,
+            command: Command::List { json: false },
         }
     }
 
@@ -531,7 +541,7 @@ mod tests {
             api_url: None,
             verbose: None,
             quiet: None,
-            command: Command::List,
+            command: Command::List { json: false },
         };
         let sites = params.sites().unwrap();
         let names: Vec<_> = sites.iter().map(|(n, _)| n.as_str()).collect();
@@ -548,7 +558,7 @@ mod tests {
             api_url: None,
             verbose: None,
             quiet: None,
-            command: Command::List,
+            command: Command::List { json: false },
         };
         let sites = params.sites().unwrap();
         assert_eq!(sites.len(), 1);
@@ -565,7 +575,7 @@ mod tests {
             api_url: None,
             verbose: None,
             quiet: None,
-            command: Command::List,
+            command: Command::List { json: false },
         };
         let err = params.sites().unwrap_err();
         assert!(err.to_string().contains("Site not found: nope.com"));
@@ -580,7 +590,7 @@ mod tests {
             api_url: None,
             verbose: None,
             quiet: None,
-            command: Command::List,
+            command: Command::List { json: false },
         };
         assert_eq!(params.sites().unwrap(), Vec::<(String, Site)>::new());
     }

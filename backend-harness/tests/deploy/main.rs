@@ -21,6 +21,7 @@
 
 mod cli;
 mod deploy;
+mod info;
 mod key;
 mod list;
 

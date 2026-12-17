@@ -18,10 +18,21 @@
 
 mod config;
 mod deploy;
+mod info;
 mod key;
 mod list;
 
 pub use config::config;
 pub use deploy::deploy;
+pub use info::info;
 pub use key::key;
 pub use list::list;
+
+use anyhow::Result;
+use serde::Serialize;
+
+/// Print `value` to standard output as pretty-printed JSON.
+fn print_json(value: &impl Serialize) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
