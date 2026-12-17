@@ -16,7 +16,7 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-use crate::trees::Entry;
+use crate::trees::{Entry, EntryKind};
 use crate::{
     params::{Params, Site},
     trees,
@@ -31,6 +31,7 @@ use neocities_client::{Client, ErrorKind, MAX_UPLOAD_SIZE};
 use parse_display::Display;
 use std::collections::HashSet;
 use std::fs;
+use std::path::Path;
 
 /// Deploy local files to the site(s).
 pub fn deploy(params: &Params) -> Result<()> {
@@ -76,8 +77,7 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
     }
     let client = site.build_client(params.api_url.as_deref())?;
     let local = trees::local_tree(&site.path, !params.no_default_ignores)?;
-    let list = client.list()?;
-    let remote = trees::remote_tree(&list)?;
+    let remote = trees::remote_tree(client.list()?)?;
     let mut skipped = Skipped::default();
     // Path of the remote directory the previous action deleted, if any. A
     // local file replacing a remote directory is uploaded right after it.
@@ -111,7 +111,7 @@ fn deploy_site(params: &Params, name: &str, site: &Site) -> Result<()> {
             skipped.too_large += 1;
             continue;
         }
-        match action.apply(&client) {
+        match action.apply(&client, Path::new(&site.path)) {
             Ok(()) => {
                 if let Action::DeleteRemote(entry) = &action
                     && !entry.is_file()
@@ -245,19 +245,20 @@ impl Action {
     fn oversize(&self) -> Option<u64> {
         match self {
             Action::Upload(Entry {
-                info: Some(info), ..
-            }) if info.size > MAX_UPLOAD_SIZE => Some(info.size),
+                kind: EntryKind::File { size, .. },
+                ..
+            }) if *size > MAX_UPLOAD_SIZE => Some(*size),
             _ => None,
         }
     }
 
-    /// Apply the action to the client.
-    fn apply(&self, client: &Client) -> Result<()> {
+    /// Apply the action to the client, reading uploads from the local tree
+    /// at `root`.
+    fn apply(&self, client: &Client, root: &Path) -> Result<()> {
         log::info!("Action: {self}");
         match self {
             Action::Upload(entry) => {
-                let local_path = entry.local_path.as_ref().expect("local_path not set");
-                let file = fs::read(local_path)?;
+                let file = fs::read(root.join(&entry.path))?;
                 client.upload(&[(&entry.path, &file)])?;
                 Ok(())
             }
@@ -291,7 +292,7 @@ impl Action {
                 Right(r) => vec![DeleteRemote(r)],
                 // Now for the cases where we have both local and remote
                 // entries:
-                Both(l, r) => match (l.is_file(), r.is_file(), l.is_same(&r)) {
+                Both(l, r) => match (l.is_file(), r.is_file(), l.kind == r.kind) {
                     // Remote is a file, local is a directory: delete remote.
                     (false, true, _) => vec![DeleteRemote(r)],
                     // Local is a file, remote is a directory: delete remote,
@@ -332,25 +333,25 @@ impl Action {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trees::FileInfo;
-    use std::path::PathBuf;
 
-    fn file(path: &str, sha: &str) -> Entry {
+    fn sized_file(path: &str, size: u64, sha: &str) -> Entry {
         Entry {
             path: path.to_owned(),
-            info: Some(FileInfo {
-                size: 1,
-                sha1_sum: sha.to_owned(),
-            }),
-            local_path: Some(PathBuf::from(path)),
+            kind: EntryKind::File {
+                size,
+                sha1_hash: sha.to_owned(),
+            },
         }
+    }
+
+    fn file(path: &str, sha: &str) -> Entry {
+        sized_file(path, 1, sha)
     }
 
     fn dir(path: &str) -> Entry {
         Entry {
             path: path.to_owned(),
-            info: None,
-            local_path: Some(PathBuf::from(path)),
+            kind: EntryKind::Directory,
         }
     }
 
@@ -563,13 +564,7 @@ mod tests {
 
     #[test]
     fn oversize_only_for_uploads_over_the_limit() {
-        let sized = |size| Entry {
-            info: Some(FileInfo {
-                size,
-                sha1_sum: "h".to_owned(),
-            }),
-            ..file("big.bin", "h")
-        };
+        let sized = |size| sized_file("big.bin", size, "h");
         let limit = MAX_UPLOAD_SIZE;
         assert_eq!(Action::Upload(sized(limit + 1)).oversize(), Some(limit + 1));
         // The server accepts exactly the limit.
