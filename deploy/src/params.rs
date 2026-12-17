@@ -237,19 +237,17 @@ impl Site {
     ///
     /// `api_url` overrides the default Neocities API base URL.
     pub fn build_client(&self, api_url: Option<&str>) -> Result<Client> {
-        let auth = self.auth.clone();
-        let agent = {
-            let mut builder = Agent::config_builder().http_status_as_error(false);
-            if let Some(proxy) = &self.proxy {
-                builder = builder.proxy(Some(Proxy::new(proxy)?));
-            }
-            builder.build().into()
-        };
-        let mut client_builder = Client::builder();
+        let mut client = Client::new(self.auth.clone());
         if let Some(api_url) = api_url {
-            client_builder.base_url(api_url.to_owned());
+            client = client.with_base_url(api_url);
         }
-        Ok(client_builder.ureq_agent(agent).auth(auth).build()?)
+        if let Some(proxy) = &self.proxy {
+            let config = Agent::config_builder()
+                .proxy(Some(Proxy::new(proxy)?))
+                .build();
+            client = client.with_agent(config.into());
+        }
+        Ok(client)
     }
 }
 
