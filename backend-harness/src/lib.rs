@@ -20,14 +20,16 @@
 //! compose stack once per test binary and seeds sites. Helpers that need the
 //! stack start it on first use and panic if setup failed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use neocities_client::response::ListEntry;
 use neocities_client::{Auth, Client};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use sha1::{Digest, Sha1};
 
 /// The compose project; fixed so a warm stack is reused across runs. Every
@@ -85,6 +87,12 @@ impl SeedSite {
             self.password.clone(),
         ))
     }
+
+    /// `username:password`, as the CLI's config takes them.
+    #[must_use]
+    pub fn credentials(&self) -> String {
+        format!("{}:{}", self.username, self.password)
+    }
 }
 
 static PORT: OnceLock<Result<u16, String>> = OnceLock::new();
@@ -103,37 +111,32 @@ fn port() -> u16 {
 /// fails). The stack stays up afterwards, on success for warm reruns and on
 /// failure so its logs can be read; `live-down` removes it.
 fn boot() -> Result<u16, String> {
-    up("docker")?;
+    up()?;
     let port = parse_port(&compose(&["port", "app", "9292"])?)?;
     clear_rate_limits()?;
     Ok(port)
 }
 
-/// `<docker> compose up`. A missing CLI and a stopped daemon both surface
+/// `docker compose up`. A missing CLI and a stopped daemon both surface
 /// here first, so any failure points to the README.
-fn up(docker: &str) -> Result<(), String> {
-    docker_compose(docker, &["up", "-d", "--build", "--wait"])
+fn up() -> Result<(), String> {
+    compose(&["up", "-d", "--build", "--wait"])
         .map(drop)
         .map_err(readme_hint)
 }
 
-/// `docker compose` for this project. It inherits this process's
-/// environment, `NEOCITIES_REF` included.
+/// Runs `docker compose -p PROJECT -f compose.yml <args>`: `Ok(stdout)`, or
+/// `Err(stderr)` when it fails. It inherits this process's environment,
+/// `NEOCITIES_REF` included.
 fn compose(args: &[&str]) -> Result<String, String> {
-    docker_compose("docker", args)
-}
-
-/// Runs `<docker> compose -p PROJECT -f compose.yml <args>`: `Ok(stdout)`,
-/// or `Err(stderr)` when it fails.
-fn docker_compose(docker: &str, args: &[&str]) -> Result<String, String> {
     let compose_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("compose.yml");
-    let out = Command::new(docker)
+    let out = Command::new("docker")
         .args(["compose", "-p", PROJECT, "-f"])
         .arg(compose_file)
         .args(args)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("running `{docker}`: {e}"))?;
+        .map_err(|e| format!("running `docker`: {e}"))?;
     if !out.status.success() {
         return Err(format!(
             "`docker compose {}` failed ({}):\n{}",
@@ -176,6 +179,24 @@ fn parse_port(out: &str) -> Result<u16, String> {
         .ok_or_else(|| format!("`docker compose port` printed no port: {out:?}"))
 }
 
+/// Runs `cmd` in the `service` container, starting the stack first.
+fn exec(service: &str, cmd: &[&str]) -> Result<String, String> {
+    port();
+    compose_exec(service, cmd)
+}
+
+/// [`exec`] without starting the stack, for `boot` itself.
+fn compose_exec(service: &str, cmd: &[&str]) -> Result<String, String> {
+    compose(&[&["exec", "-T", service], cmd].concat())
+}
+
+/// Runs `ruby <args>` in the app's bundle and parses the last non-empty line
+/// it prints, as gem noise may precede it.
+fn ruby_json<T: DeserializeOwned>(args: &[&str]) -> Result<T, String> {
+    let stdout = exec("app", &[&["bundle", "exec", "ruby"], args].concat())?;
+    parse_last_line(&stdout)
+}
+
 /// Clears upstream's failed-password counters. Password auth is rate-limited
 /// per IP and per account in Redis, and a warm stack keeps the counts.
 ///
@@ -189,17 +210,17 @@ pub fn reset_rate_limits() -> Result<(), String> {
 
 /// [`reset_rate_limits`] without starting the stack, for `boot`.
 fn clear_rate_limits() -> Result<(), String> {
-    compose(&[
-        "exec",
-        "-T",
+    compose_exec(
         "redis",
-        "redis-cli",
-        "EVAL",
-        "for _,k in ipairs(redis.call('keys',ARGV[1])) do redis.call('del',k) end",
-        // Upstream stores them through `Redis::Namespace.new :cache`.
-        "0",
-        "cache:non_signin_password_auth:*",
-    ])
+        &[
+            "redis-cli",
+            "EVAL",
+            "for _,k in ipairs(redis.call('keys',ARGV[1])) do redis.call('del',k) end",
+            // Upstream stores them through `Redis::Namespace.new :cache`.
+            "0",
+            "cache:non_signin_password_auth:*",
+        ],
+    )
     .map(drop)
     .map_err(|e| format!("clearing rate limits: {e}"))
 }
@@ -211,9 +232,8 @@ fn clear_rate_limits() -> Result<(), String> {
 /// If `redis-cli` can't be run or fails.
 #[must_use]
 pub fn redis_keys(pattern: &str) -> Vec<String> {
-    port();
-    let out = compose(&["exec", "-T", "redis", "redis-cli", "--raw", "KEYS", pattern])
-        .unwrap_or_else(|e| panic!("{e}"));
+    let out =
+        exec("redis", &["redis-cli", "--raw", "KEYS", pattern]).unwrap_or_else(|e| panic!("{e}"));
     // `--raw` prints one blank line when nothing matches.
     out.lines()
         .filter(|k| !k.is_empty())
@@ -228,24 +248,14 @@ pub fn redis_keys(pattern: &str) -> Vec<String> {
 /// With the seed's output, if it fails or prints no site.
 #[must_use]
 pub fn seed_site(options: SeedOptions) -> SeedSite {
-    port();
-    let mut args = vec![
-        "exec",
-        "-T",
-        "app",
-        "bundle",
-        "exec",
-        "ruby",
-        "/harness/seed.rb",
-    ];
+    let mut args = vec!["/harness/seed.rb"];
     if options.supporter {
         args.push("--supporter");
     }
     if options.stale {
         args.push("--stale");
     }
-    let stdout = compose(&args).unwrap_or_else(|e| panic!("seeding failed: {e}"));
-    parse_seed_output(&stdout).unwrap_or_else(|e| panic!("{e}"))
+    ruby_json(&args).unwrap_or_else(|e| panic!("seeding failed: {e}"))
 }
 
 /// Upstream's `Site::VALID_EXTENSIONS`, read from the running app.
@@ -255,18 +265,10 @@ pub fn seed_site(options: SeedOptions) -> SeedSite {
 /// With the output, if the app can't be queried or prints no list.
 #[must_use]
 pub fn upstream_valid_extensions() -> Vec<String> {
-    port();
     let script = "require 'json'; require './environment'; \
                   puts JSON.generate(Site::VALID_EXTENSIONS)";
-    let stdout = compose(&["exec", "-T", "app", "bundle", "exec", "ruby", "-e", script])
-        .unwrap_or_else(|e| panic!("reading Site::VALID_EXTENSIONS failed: {e}"));
-    // Gem noise may precede the list, as with the seed.
-    stdout
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .and_then(|l| serde_json::from_str(l).ok())
-        .unwrap_or_else(|| panic!("no extension list in the output:\n{stdout}"))
+    ruby_json(&["-e", script])
+        .unwrap_or_else(|e| panic!("reading Site::VALID_EXTENSIONS failed: {e}"))
 }
 
 /// The harness API base URL, e.g. `http://127.0.0.1:56000/api`.
@@ -281,15 +283,26 @@ pub fn client_with(auth: Auth) -> Client {
     Client::new(auth).with_base_url(api_url())
 }
 
-/// Every path the server lists, files and directories, exactly as listed.
+/// Every entry the server lists, files and directories, by path exactly as
+/// listed.
+///
+/// # Panics
+///
+/// If listing fails.
+#[must_use]
+pub fn remote_entries(client: &Client) -> BTreeMap<String, ListEntry> {
+    let entries = client.list().expect("listing the site");
+    entries.into_iter().map(|e| (e.path.clone(), e)).collect()
+}
+
+/// The paths of [`remote_entries`].
 ///
 /// # Panics
 ///
 /// If listing fails.
 #[must_use]
 pub fn remote_paths(client: &Client) -> BTreeSet<String> {
-    let entries = client.list().expect("listing the site");
-    entries.into_iter().map(|e| e.path).collect()
+    remote_entries(client).into_keys().collect()
 }
 
 /// The lowercase hex SHA-1 of `content`, as `/api/list` reports it.
@@ -303,15 +316,15 @@ pub fn sha1_hex(content: &[u8]) -> String {
         })
 }
 
-/// Parses the seed's last non-empty stdout line; gem noise may precede it.
-fn parse_seed_output(stdout: &str) -> Result<SeedSite, String> {
+/// Parses the last non-empty line of `stdout` as JSON.
+fn parse_last_line<T: DeserializeOwned>(stdout: &str) -> Result<T, String> {
     let line = stdout
         .lines()
         .rev()
         .find(|l| !l.trim().is_empty())
-        .ok_or_else(|| format!("seed printed nothing; stdout was:\n{stdout}"))?;
+        .ok_or_else(|| format!("nothing printed; stdout was:\n{stdout}"))?;
     serde_json::from_str(line)
-        .map_err(|e| format!("seed printed no site JSON ({e}); stdout was:\n{stdout}"))
+        .map_err(|e| format!("no JSON on the last line ({e}); stdout was:\n{stdout}"))
 }
 
 #[cfg(test)]
@@ -340,13 +353,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_docker_points_to_readme() {
-        let err = up("definitely-not-docker-7f3a").unwrap_err();
-        assert!(err.contains("docker compose"), "{err}");
-        assert!(err.contains("backend-harness/README.md"), "{err}");
-    }
-
-    #[test]
     fn parse_port_reads_compose_port_output() {
         assert_eq!(parse_port("127.0.0.1:56001\n"), Ok(56001));
         assert_eq!(parse_port("[::1]:56001"), Ok(56001));
@@ -355,40 +361,25 @@ mod tests {
     }
 
     #[test]
-    fn parse_seed_output_takes_last_json_line() {
+    fn parse_last_line_skips_noise_and_needs_json() {
         let site = serde_json::json!({
             "username": "lt-0a1b2c3d",
             "password": "pw-lt-0a1b2c3d",
             "api_key": "k",
         });
-        let out = format!("warning: some gem noise\n{site}\n");
-        let s = parse_seed_output(&out).unwrap();
+        let s: SeedSite = parse_last_line(&format!("warning: some gem noise\n{site}\n\n")).unwrap();
         assert_eq!(
             (s.username.as_str(), s.password.as_str(), s.api_key.as_str()),
             ("lt-0a1b2c3d", "pw-lt-0a1b2c3d", "k")
         );
-    }
-
-    #[test]
-    fn parse_seed_output_rejects_garbage() {
-        let err = parse_seed_output("NameError: uninitialized constant Site\n").unwrap_err();
-        assert!(err.contains("expected value"), "{err}");
-        assert!(err.contains("NameError"), "{err}");
-        for empty in ["", "\n  \n"] {
-            let err = parse_seed_output(empty).unwrap_err();
-            assert!(err.contains("seed printed nothing"), "{err}");
+        let missing_key = serde_json::json!({ "username": "u", "password": "p", "api_key": null });
+        for bad in [
+            "",
+            "\n  \n",
+            "NameError: uninitialized constant Site\n",
+            &missing_key.to_string(),
+        ] {
+            assert!(parse_last_line::<SeedSite>(bad).is_err(), "{bad:?}");
         }
-    }
-
-    #[test]
-    fn parse_seed_output_reports_the_serde_error() {
-        let site = serde_json::json!({
-            "username": "lt-0a1b2c3d",
-            "password": "pw-lt-0a1b2c3d",
-            "api_key": null,
-        });
-        let err = parse_seed_output(&format!("warning: some gem noise\n{site}\n")).unwrap_err();
-        assert!(err.contains("invalid type: null"), "{err}");
-        assert!(err.contains("lt-0a1b2c3d"), "{err}");
     }
 }

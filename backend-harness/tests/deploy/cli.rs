@@ -20,19 +20,73 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::{env, fs};
 
-use harness::api_url;
+use harness::{SeedSite, api_url};
 use serde::Serialize;
+use serde_json::Value;
+use tempfile::TempDir;
 
 static CLI: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+
+/// A one-site config file in a temporary directory, removed on drop.
+pub struct SiteConfig {
+    _dir: TempDir,
+    path: PathBuf,
+}
+
+impl SiteConfig {
+    /// `site` with any `auth`, deploying `root`.
+    pub fn deploying(site: &SeedSite, auth: &str, root: &Path) -> Self {
+        Self::write(site, auth, Some(root))
+    }
+
+    /// `site` with its API key, for commands that deploy nothing: the root
+    /// is the config's own directory.
+    pub fn api_key(site: &SeedSite) -> Self {
+        Self::write(site, &site.api_key, None)
+    }
+
+    /// `site` with its username and password, for `key`. Its root is the
+    /// config's own directory.
+    pub fn password(site: &SeedSite) -> Self {
+        Self::write(site, &site.credentials(), None)
+    }
+
+    fn write(site: &SeedSite, auth: &str, root: Option<&Path>) -> Self {
+        let dir = TempDir::new().unwrap();
+        let root = root.unwrap_or(dir.path());
+        let path = write_config(dir.path(), &site.username, auth, root);
+        Self { _dir: dir, path }
+    }
+
+    /// The config file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Runs the CLI with `args`.
+    pub fn run(&self, args: &[&str]) -> Output {
+        cli(&self.path)
+            .args(args)
+            .output()
+            .expect("running the CLI")
+    }
+
+    /// Runs the CLI with `args`, which must succeed, and parses its stdout.
+    pub fn run_json(&self, args: &[&str]) -> Value {
+        let out = self.run(args);
+        crate::assert_success(&out);
+        serde_json::from_slice(&out.stdout).expect("parsing the CLI's JSON")
+    }
+}
 
 /// The built CLI, pointed at the harness and at `config`. `RUST_LOG` is
 /// cleared so a developer's shell can't change the stderr the tests assert
 /// on.
-pub fn cli(config: &Path) -> Command {
+fn cli(config: &Path) -> Command {
     let program = match CLI.get_or_init(build_cli) {
         Ok(p) => p,
         Err(e) => panic!("{e}"),
@@ -48,7 +102,7 @@ pub fn cli(config: &Path) -> Command {
 
 /// Writes `<dir>/config.toml` with one site, serialized with the same
 /// `toml` crate the CLI reads it with.
-pub fn write_config(dir: &Path, site: &str, auth: &str, site_path: &Path) -> PathBuf {
+fn write_config(dir: &Path, site: &str, auth: &str, site_path: &Path) -> PathBuf {
     #[derive(Serialize)]
     struct Config<'a> {
         site: BTreeMap<&'a str, Site<'a>>,

@@ -25,14 +25,12 @@ mod info;
 mod key;
 mod list;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::Output;
 
 use harness::SeedSite;
-use neocities_client::response::ListEntry;
-use tempfile::TempDir;
 
 /// Writes `files` under `root`, creating parent directories.
 fn write_tree(root: &Path, files: &[(&str, &[u8])]) {
@@ -64,12 +62,7 @@ fn local_paths(root: &Path) -> BTreeSet<String> {
 
 /// Runs `deploy` for `site` with `root` as the local tree.
 fn deploy(site: &SeedSite, root: &Path) -> Output {
-    let dir = TempDir::new().unwrap();
-    let config = cli::write_config(dir.path(), &site.username, &site.api_key, root);
-    cli::cli(&config)
-        .arg("deploy")
-        .output()
-        .expect("running the CLI")
+    cli::SiteConfig::deploying(site, &site.api_key, root).run(&["deploy"])
 }
 
 fn assert_success(out: &Output) {
@@ -78,14 +71,4 @@ fn assert_success(out: &Output) {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-/// `path → field` for every remote file.
-fn remote_files<T>(site: &SeedSite, field: impl Fn(&ListEntry) -> T) -> BTreeMap<String, T> {
-    let entries = site.client().list().expect("listing the site");
-    entries
-        .iter()
-        .filter(|e| !e.is_directory)
-        .map(|e| (e.path.clone(), field(e)))
-        .collect()
 }

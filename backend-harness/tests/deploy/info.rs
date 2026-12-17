@@ -17,28 +17,19 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use harness::*;
-use serde_json::{Value, json};
-use tempfile::TempDir;
 
-use crate::assert_success;
-use crate::cli::{cli, write_config};
+use crate::cli::SiteConfig;
 
+/// The server's data is the client tests' concern; the CLI must print what
+/// the client reports, under the site's name.
 #[test]
-fn info_json_reports_free_site() {
+fn info_json_matches_client() {
     let site = seed_site(SeedOptions::default());
-    let dir = TempDir::new().unwrap();
-    let config = write_config(dir.path(), &site.username, &site.api_key, dir.path());
-    let out = cli(&config).args(["info", "--json"]).output().unwrap();
-    assert_success(&out);
-
-    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let info = &json[&site.username];
-    assert_eq!(info["sitename"], site.username.as_str());
-    assert_eq!(info["supporter"], false);
-    assert_eq!(info["domain"], Value::Null);
-    assert_eq!(info["tags"], json!([]));
-    assert!(
-        info["created_at"].as_str().is_some_and(|s| !s.is_empty()),
+    let json = SiteConfig::api_key(&site).run_json(&["info", "--json"]);
+    let info = site.client().info().unwrap();
+    assert_eq!(
+        json[&site.username],
+        serde_json::to_value(info).unwrap(),
         "{json}"
     );
 }
