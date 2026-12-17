@@ -65,7 +65,8 @@ fn unknown_api_call_is_not_found() {
 #[test]
 fn non_json_error_is_status() {
     let site_root = api_url().trim_end_matches("/api").to_owned();
-    assert_eq!(api_kind(client_at(site_root).info()), ErrorKind::Status);
+    let r = client_at(site_root).info();
+    assert!(matches!(r, Err(Error::Status { code: 404 })), "{r:?}");
 }
 
 #[test]

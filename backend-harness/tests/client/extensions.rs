@@ -16,38 +16,29 @@
 //  You should have received a copy of the GNU General Public License      //
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
-//! `Client::has_allowed_extension` mirrors upstream's
-//! `Site::VALID_EXTENSIONS`. An upload can't check the list: the server also
-//! accepts any text or JSON file whatever its extension, so this compares
-//! against the model instead.
-
-#![allow(deprecated)]
+//! `free_account_extensions` mirrors upstream's `Site::VALID_EXTENSIONS`. An
+//! upload can't check the list: the server also accepts any text or JSON
+//! file whatever its extension, so this compares against the model instead.
 
 use harness::*;
-use neocities_client::Client;
+use neocities_client::free_account_extensions;
+use std::collections::BTreeSet;
 
 /// Upstream compares lowercased extensions against its list, so its one
-/// mixed-case entry (`resolveHandle`) is lowercased here too.
+/// mixed-case entry (`resolveHandle`) is lowercased here too. `pub` is our
+/// one addition; if upstream adds it, drop the note about it from the docs.
 #[test]
-fn every_upstream_extension_is_allowed_for_free_sites() {
-    let upstream = upstream_valid_extensions();
-    assert!(upstream.len() > 50, "suspiciously short list: {upstream:?}");
-    let rejected: Vec<_> = upstream
+fn free_account_extensions_match_upstream_plus_pub() {
+    let upstream: BTreeSet<_> = upstream_valid_extensions()
         .iter()
         .map(|e| e.to_ascii_lowercase())
-        .filter(|e| !Client::has_allowed_extension(true, &format!("f.{e}")))
         .collect();
-    assert_eq!(rejected, Vec::<String>::new());
-}
-
-#[test]
-fn extensions_upstream_lacks_are_refused_for_free_sites() {
-    let upstream = upstream_valid_extensions();
-    for ext in ["exe", "php", "zip", "mp4", "wasm"] {
-        assert!(
-            !upstream.iter().any(|e| e == ext),
-            "upstream now allows {ext}"
-        );
-        assert!(!Client::has_allowed_extension(true, &format!("f.{ext}")));
-    }
+    assert!(upstream.len() > 50, "suspiciously short list: {upstream:?}");
+    let ours: BTreeSet<_> = free_account_extensions().iter().copied().collect();
+    let missing: Vec<_> = upstream
+        .iter()
+        .filter(|e| !ours.contains(e.as_str()))
+        .collect();
+    let extra: Vec<_> = ours.iter().filter(|e| !upstream.contains(**e)).collect();
+    assert_eq!((missing, extra), (vec![], vec![&"pub"]), "(missing, extra)");
 }
