@@ -24,8 +24,8 @@ use std::time::Duration;
 use harness::*;
 use tempfile::TempDir;
 
-use crate::cli::{cli, write_config};
-use crate::{assert_success, deploy, local_paths, remote_files, write_tree};
+use crate::cli::SiteConfig;
+use crate::{assert_success, deploy, local_paths, write_tree};
 
 #[test]
 fn deploy_mirrors_tree() {
@@ -46,25 +46,34 @@ fn deploy_mirrors_tree() {
     assert_eq!(remote, local_paths(root.path()));
 }
 
+/// Awkward names included: a name that came back from the server
+/// differently would be uploaded again.
 #[test]
 fn redeploy_unchanged_writes_nothing() {
     let site = seed_site(SeedOptions::default());
     let root = TempDir::new().unwrap();
+    let r = root.path();
     write_tree(
-        root.path(),
+        r,
         &[
             ("index.html", b"<p>home</p>"),
             ("sub/page.html", b"<p>page</p>"),
+            ("sub dir/na\u{ef}ve file.html", b"<p>spaces</p>"),
+            ("q\"uote.html", b"<p>quote</p>"),
         ],
     );
-    assert_success(&deploy(&site, root.path()));
-    let before = remote_files(&site, |e| e.updated_at.clone());
+    assert_success(&deploy(&site, r));
+    let before = remote_entries(&site.client());
+    assert_eq!(
+        before.keys().cloned().collect::<BTreeSet<_>>(),
+        local_paths(r)
+    );
 
     // `updated_at` has one-second resolution.
     sleep(Duration::from_millis(1100));
-    assert_success(&deploy(&site, root.path()));
+    assert_success(&deploy(&site, r));
 
-    assert_eq!(remote_files(&site, |e| e.updated_at.clone()), before);
+    assert_eq!(remote_entries(&site.client()), before);
 }
 
 #[test]
@@ -93,8 +102,8 @@ fn redeploy_syncs_changes() {
 
     let remote = remote_paths(&site.client());
     assert_eq!(remote, local_paths(r));
-    let sha = remote_files(&site, |e| e.sha1_hash.clone());
-    assert_eq!(sha["a.html"], Some(sha1_hex(b"<p>a v2</p>")));
+    let a = &remote_entries(&site.client())["a.html"];
+    assert_eq!(a.sha1_hash, Some(sha1_hex(b"<p>a v2</p>")));
 }
 
 #[test]
@@ -115,7 +124,9 @@ fn free_site_rejected_type_is_skipped() {
     let expected: BTreeSet<String> = ["index.html", "style.css"].map(String::from).into();
     assert_eq!(remote_paths(&site.client()), expected);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("tool.exe"), "{stderr}");
+    // `Action: upload tool.exe` is logged either way; only this line shows
+    // the server refused it.
+    assert!(stderr.contains(r#"Server rejected "tool.exe""#), "{stderr}");
 }
 
 #[test]
@@ -172,8 +183,8 @@ fn local_file_replaces_remote_dir() {
     assert_success(&deploy(&site, r));
 
     assert_eq!(remote_paths(&site.client()), local_paths(r));
-    let sha = remote_files(&site, |e| e.sha1_hash.clone());
-    assert_eq!(sha["x"], Some(sha1_hex(b"now a file")));
+    let x = &remote_entries(&site.client())["x"];
+    assert_eq!(x.sha1_hash, Some(sha1_hex(b"now a file")));
 }
 
 #[test]
@@ -225,30 +236,6 @@ fn deleting_dir_skips_children_sorted_after_siblings() {
 }
 
 #[test]
-fn awkward_names_round_trip() {
-    let site = seed_site(SeedOptions::default());
-    let root = TempDir::new().unwrap();
-    let r = root.path();
-    write_tree(
-        r,
-        &[
-            ("index.html", b"<p>home</p>"),
-            ("sub dir/na\u{ef}ve file.html", b"<p>spaces</p>"),
-            ("q\"uote.html", b"<p>quote</p>"),
-        ],
-    );
-    assert_success(&deploy(&site, r));
-    assert_eq!(remote_paths(&site.client()), local_paths(r));
-    let before = remote_files(&site, |e| e.updated_at.clone());
-
-    // `updated_at` has one-second resolution.
-    sleep(Duration::from_millis(1100));
-    assert_success(&deploy(&site, r));
-
-    assert_eq!(remote_files(&site, |e| e.updated_at.clone()), before);
-}
-
-#[test]
 fn ignored_paths_are_not_uploaded() {
     let site = seed_site(SeedOptions::default());
     let root = TempDir::new().unwrap();
@@ -278,10 +265,7 @@ fn deploy_with_bad_api_key_fails() {
     let site = seed_site(SeedOptions::default());
     let root = TempDir::new().unwrap();
     write_tree(root.path(), &[("index.html", b"<p>home</p>")]);
-    let dir = TempDir::new().unwrap();
-    let config = write_config(dir.path(), &site.username, "not-a-real-key", root.path());
-
-    let out = cli(&config).arg("deploy").output().unwrap();
+    let out = SiteConfig::deploying(&site, "not-a-real-key", root.path()).run(&["deploy"]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("invalid_auth"), "{stderr}");

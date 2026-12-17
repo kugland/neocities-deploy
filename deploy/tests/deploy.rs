@@ -163,6 +163,47 @@ fn test_deploy_no_changes_no_writes() {
 }
 
 #[test]
+fn test_deploy_no_default_ignores_uploads_git_and_env() {
+    let local = tempfile::tempdir().unwrap();
+    fs::write(local.path().join(".env"), "SECRET=1\n").unwrap();
+    fs::create_dir(local.path().join(".git")).unwrap();
+    fs::write(local.path().join(".git").join("HEAD"), "ref: main\n").unwrap();
+
+    let mut server = Server::new();
+    let list_mock = server
+        .mock("GET", "/list")
+        .with_status(200)
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"result":"success","files":[]}"#)
+        .create();
+    let mut upload = |body: &str| {
+        server
+            .mock("POST", "/upload")
+            .match_body(Matcher::Regex(body.to_owned()))
+            .with_status(200)
+            .with_header("Content-Type", "application/json")
+            .with_body(r#"{"result":"success","message":"uploaded"}"#)
+            .expect(1)
+            .create()
+    };
+    let upload_env = upload(r#"(?s)name="\.env".*SECRET=1"#);
+    let upload_head = upload(r#"(?s)name="\.git/HEAD".*ref: main"#);
+    let config = common::config_file("apikeyvalue", local.path());
+
+    let mut cmd = common::command();
+    cmd.arg("--api-url")
+        .arg(server.url())
+        .arg("deploy")
+        .arg("--no-default-ignores")
+        .arg("--config")
+        .arg(config.path());
+    cmd.assert().success();
+    list_mock.assert();
+    upload_env.assert();
+    upload_head.assert();
+}
+
+#[test]
 fn test_deploy_ignore_errors_continues_to_next_site_after_list_failure() {
     // Two sites: "broken.com" whose /list call fails, and "ok.com" whose
     // /list succeeds. With --ignore-errors, the failure on broken.com must

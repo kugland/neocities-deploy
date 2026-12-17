@@ -24,8 +24,9 @@ use neocities_client::{Auth, Client, Error, ErrorKind, ureq};
 
 use crate::api_kind;
 
-fn client_at(base_url: String) -> Client {
-    Client::new(Auth::ApiKey("0".repeat(32))).with_base_url(base_url)
+/// A harness client with a key the server doesn't know.
+fn bad_key_client() -> Client {
+    client_with(Auth::ApiKey("0".repeat(32)))
 }
 
 /// The server echoes neither setting back, so this only shows that a client
@@ -51,13 +52,15 @@ fn custom_agent_still_reports_api_errors() {
         .http_status_as_error(true)
         .build()
         .into();
-    let r = client_at(api_url()).with_agent(agent).info();
+    let r = bad_key_client().with_agent(agent).info();
     assert_eq!(api_kind(r), ErrorKind::InvalidAuth);
 }
 
 #[test]
 fn unknown_api_call_is_not_found() {
-    let r = client_at(format!("{}/v9", api_url())).info();
+    let r = bad_key_client()
+        .with_base_url(format!("{}/v9", api_url()))
+        .info();
     assert_eq!(api_kind(r), ErrorKind::NotFound);
 }
 
@@ -65,7 +68,7 @@ fn unknown_api_call_is_not_found() {
 #[test]
 fn non_json_error_is_status() {
     let site_root = api_url().trim_end_matches("/api").to_owned();
-    let r = client_at(site_root).info();
+    let r = bad_key_client().with_base_url(site_root).info();
     assert!(matches!(r, Err(Error::Status { code: 404 })), "{r:?}");
 }
 
@@ -75,6 +78,8 @@ fn closed_port_is_transport_error() {
         .and_then(|l| l.local_addr())
         .unwrap()
         .port();
-    let r = client_at(format!("http://127.0.0.1:{port}/api")).info();
+    let r = bad_key_client()
+        .with_base_url(format!("http://127.0.0.1:{port}/api"))
+        .info();
     assert!(matches!(r, Err(Error::Transport(_))), "{r:?}");
 }

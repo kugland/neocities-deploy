@@ -17,42 +17,30 @@
 //  along with this program. If not, see https://www.gnu.org/licenses/.    //
 
 use harness::*;
-use serde_json::Value;
-use tempfile::TempDir;
 
-use crate::cli::{cli, write_config};
-use crate::{assert_success, deploy, write_tree};
+use crate::cli::SiteConfig;
 
+/// The server's data is the client tests' concern; the CLI must print what
+/// the client reports, sorted by path, under the site's name.
 #[test]
-fn list_json_reports_dirs_sizes_and_sha1() {
+fn list_json_matches_client() {
     let site = seed_site(SeedOptions::default());
-    let root = TempDir::new().unwrap();
-    let content = b"<p>a page</p>";
-    write_tree(
-        root.path(),
-        &[("index.html", b"<p>home</p>"), ("sub/page.html", content)],
+    let client = site.client();
+    // A directory, whose `size` and `sha1_hash` are null.
+    client
+        .upload(&[("sub/page.html", b"<p>a page</p>")])
+        .unwrap();
+    // The server lists by the database's `en_US` collation, `a.html` before
+    // `B.html`; the CLI sorts by bytes, `B.html` first.
+    client
+        .upload(&[("a.html", b"<p>a</p>"), ("B.html", b"<p>B</p>")])
+        .unwrap();
+
+    let json = SiteConfig::api_key(&site).run_json(&["list", "--json"]);
+    let entries: Vec<_> = remote_entries(&client).into_values().collect();
+    assert_eq!(
+        json[&site.username],
+        serde_json::to_value(entries).unwrap(),
+        "{json}"
     );
-    assert_success(&deploy(&site, root.path()));
-
-    let dir = TempDir::new().unwrap();
-    let config = write_config(dir.path(), &site.username, &site.api_key, root.path());
-    let out = cli(&config).args(["list", "--json"]).output().unwrap();
-    assert_success(&out);
-
-    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let entries = json[&site.username].as_array().unwrap();
-    let paths: Vec<_> = entries
-        .iter()
-        .map(|e| e["path"].as_str().unwrap().trim_start_matches('/'))
-        .collect();
-    assert_eq!(paths, ["index.html", "sub", "sub/page.html"], "{json}");
-
-    // Sizes and hashes come from the server.
-    assert_eq!(entries[0]["is_directory"], false);
-    assert_eq!(entries[0]["size"], 11);
-    assert_eq!(entries[1]["is_directory"], true);
-    assert_eq!(entries[1]["size"], Value::Null);
-    assert_eq!(entries[2]["is_directory"], false);
-    assert_eq!(entries[2]["size"], content.len());
-    assert_eq!(entries[2]["sha1_hash"], sha1_hex(content));
 }
