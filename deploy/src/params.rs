@@ -45,7 +45,7 @@ pub struct Params {
     pub ignore_errors: bool,
     /// Neocities API base URL. [default: https://neocities.org/api]
     // This doc comment is the `--help` text, so it can't use Markdown.
-    #[allow(clippy::doc_markdown)]
+    #[allow(clippy::doc_markdown, rustdoc::bare_urls)]
     #[clap(long, global = true, value_name = "URL", value_parser = parse_api_url)]
     pub api_url: Option<String>,
     /// Upload .git, and .env and .env.* files, which are otherwise ignored.
