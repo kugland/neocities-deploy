@@ -20,7 +20,6 @@
 
 use crate::response::{Info, ListEntry, parse_response};
 use crate::{Auth, Error, ErrorKind, Result};
-use typed_path::Utf8UnixPath;
 use ureq::typestate::{WithBody, WithoutBody};
 use ureq::{Agent, RequestBuilder};
 
@@ -37,88 +36,6 @@ const DEFAULT_USER_AGENT: &str = concat!("neocities_client/", env!("CARGO_PKG_VE
 /// total size of an upload request, not to each of its files, and answers
 /// [`ErrorKind::TooLarge`] when it's exceeded.
 pub const MAX_UPLOAD_SIZE: u64 = 100_000_000;
-
-/// List of file extensions allowed for free accounts.
-///
-/// Mirrors `Site::VALID_EXTENSIONS` in `models/site.rb` of
-/// <https://github.com/neocities/neocities>, plus `pub`. The server also
-/// accepts any file it detects as text or JSON, whatever its extension,
-/// which can't be decided from the extension alone; `pub` files are
-/// almost always text.
-const ALLOWED_EXTS_FOR_FREE_ACCOUNTS: &[&str] = &[
-    "apng",
-    "asc",
-    "atom",
-    "avif",
-    "bin",
-    "cjs",
-    "css",
-    "csv",
-    "dae",
-    "eot",
-    "epub",
-    "geojson",
-    "gif",
-    "glb",
-    "glsl",
-    "gltf",
-    "gpg",
-    "htm",
-    "html",
-    "ico",
-    "jpeg",
-    "jpg",
-    "js",
-    "json",
-    "jxl",
-    "key",
-    "kml",
-    "knowl",
-    "less",
-    "manifest",
-    "map",
-    "markdown",
-    "md",
-    "mf",
-    "mid",
-    "midi",
-    "mjs",
-    "mtl",
-    "obj",
-    "opml",
-    "osdx",
-    "otf",
-    "pdf",
-    "pgp",
-    "pls",
-    "png",
-    "pub",
-    "py",
-    "rdf",
-    "resolvehandle",
-    "rss",
-    "sass",
-    "scss",
-    "sf2",
-    "svg",
-    "text",
-    "toml",
-    "ts",
-    "tsv",
-    "ttf",
-    "txt",
-    "webapp",
-    "webmanifest",
-    "webp",
-    "woff",
-    "woff2",
-    "xcf",
-    "xml",
-    "xsl",
-    "xslt",
-    "yaml",
-    "yml",
-];
 
 /// Client for the Neocities API.
 ///
@@ -286,42 +203,6 @@ impl Client {
         let message: String = parse_response("message", request.send(&post_body[..]))?;
         log::trace!("{message}");
         Ok(())
-    }
-
-    /// Check whether the given path has an extension free accounts can host.
-    ///
-    /// If `free_account` is `false`, this method always returns `true`.
-    /// Otherwise, it checks, case-insensitively, that the file extension of
-    /// the given path is in the list of extensions allowed for free accounts.
-    ///
-    /// This is only a guess: the server also accepts files of other types
-    /// that it detects as text or JSON, so this may reject files the server
-    /// would accept. To find out for sure, upload the file and check for
-    /// [`ErrorKind::InvalidFileType`].
-    ///
-    /// For more information, see <https://neocities.org/site_files/allowed_types>.
-    ///
-    /// ```
-    /// # #![allow(deprecated)]
-    /// # use neocities_client::Client;
-    /// assert!(Client::has_allowed_extension(true, "hello.txt"));
-    /// assert!(!Client::has_allowed_extension(true, "hello.exe"));
-    /// assert!(Client::has_allowed_extension(false, "hello.exe"));
-    /// ```
-    #[deprecated(
-        note = "the server decides which files a site can host; upload the file and check \
-                for `ErrorKind::InvalidFileType` instead"
-    )]
-    #[must_use]
-    pub fn has_allowed_extension(free_account: bool, path: &str) -> bool {
-        if !free_account {
-            return true;
-        }
-        let ext = Utf8UnixPath::new(path)
-            .extension()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        ALLOWED_EXTS_FOR_FREE_ACCOUNTS.contains(&ext.as_str())
     }
 
     /// Start a GET request to `endpoint`.
@@ -864,63 +745,5 @@ mod tests {
             );
         }
         mock.assert();
-    }
-
-    #[test]
-    #[allow(deprecated)]
-    fn has_allowed_extension_paid_account_always_true() {
-        assert!(Client::has_allowed_extension(false, "anything.exe"));
-        assert!(Client::has_allowed_extension(false, "no_extension"));
-        assert!(Client::has_allowed_extension(false, "foo.weird"));
-    }
-
-    #[test]
-    #[allow(deprecated)]
-    fn has_allowed_extension_free_account_basic() {
-        assert!(Client::has_allowed_extension(true, "index.html"));
-        assert!(Client::has_allowed_extension(true, "style.css"));
-        assert!(!Client::has_allowed_extension(true, "evil.exe"));
-        assert!(!Client::has_allowed_extension(true, "noext"));
-        assert!(!Client::has_allowed_extension(true, "LICENSE"));
-    }
-
-    #[test]
-    #[allow(deprecated)]
-    fn has_allowed_extension_case_insensitive() {
-        assert!(Client::has_allowed_extension(true, "PHOTO.JPG"));
-        assert!(Client::has_allowed_extension(true, "Page.HTML"));
-        assert!(Client::has_allowed_extension(true, "MiXeD.PnG"));
-        // The server lists this one in mixed case.
-        assert!(Client::has_allowed_extension(
-            true,
-            "xrpc/com.atproto.identity.resolveHandle"
-        ));
-    }
-
-    #[test]
-    fn allowed_exts_are_lowercase() {
-        // Extensions are lowercased before the lookup, so an entry with an
-        // uppercase letter could never match.
-        for ext in ALLOWED_EXTS_FOR_FREE_ACCOUNTS {
-            assert_eq!(*ext, ext.to_ascii_lowercase());
-        }
-    }
-
-    #[test]
-    #[allow(deprecated)]
-    fn has_allowed_extension_nested_paths() {
-        assert!(Client::has_allowed_extension(true, "sub/dir/cat.png"));
-        assert!(!Client::has_allowed_extension(true, "sub/dir/run.sh"));
-        assert!(Client::has_allowed_extension(
-            true,
-            "deep/nested/sub/dir/page.html"
-        ));
-    }
-
-    #[test]
-    #[allow(deprecated)]
-    fn has_allowed_extension_dotfile_no_extension() {
-        // ".gitignore" has no actual extension by typed_path semantics.
-        assert!(!Client::has_allowed_extension(true, ".gitignore"));
     }
 }

@@ -21,9 +21,11 @@
 mod auth;
 mod client;
 mod error;
+mod extensions;
 
 pub mod response;
 pub use auth::Auth;
 pub use client::{Client, MAX_UPLOAD_SIZE};
 pub use error::{Error, ErrorKind, Result};
+pub use extensions::free_account_extensions;
 pub use ureq;
