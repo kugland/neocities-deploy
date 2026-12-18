@@ -12,7 +12,7 @@ services:
     tmpfs: [/var/lib/postgresql/data]
     healthcheck: { test: pg_isready -U postgres, interval: 2s, retries: 30 }
   redis:
-    image: redis:7
+    image: redis:8
     environment:
       HARNESS_UPSTREAM_REF: ${NEOCITIES_REF:-90478bca9a04e94a718f425b167b3329f4546783}
     # Without it, the image's /data volume would survive the recreation.
