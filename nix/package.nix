@@ -1,5 +1,8 @@
 # Standalone package, callable with `pkgs.callPackage ./nix/package.nix {}`.
-# Used by the flake (nix/packages.nix) and by consumers without flakes (e.g. NUR).
+# Used by the flake (nix/packages.nix) and by default.nix for users without
+# flakes. NUR can't import it from a fetched source: that is
+# import-from-derivation, which NUR's evaluation rejects. NUR keeps its own
+# copy of this definition instead, so keep the two in sync.
 {
   lib,
   rustPlatform,
