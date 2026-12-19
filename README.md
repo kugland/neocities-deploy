@@ -166,6 +166,29 @@ $ yay -S neocities-deploy
 
 ### Nix
 
+#### NUR
+
+neocities-deploy is in the [NUR](https://github.com/nix-community/NUR), in
+[my repository](https://github.com/kugland/nur-packages), which tracks the
+latest release. Binaries are cached on [kugland.cachix.org](https://kugland.cachix.org).
+
+Once NUR is set up (see [its instructions](https://github.com/nix-community/NUR#installation)),
+the package is `nur.repos.kugland.neocities-deploy`:
+
+```nix
+# With NixOS
+environment.systemPackages = [ pkgs.nur.repos.kugland.neocities-deploy ];
+
+# With Home Manager
+home.packages = [ pkgs.nur.repos.kugland.neocities-deploy ];
+```
+
+You can also run it without installing anything:
+
+```console
+$ nix run github:nix-community/NUR#repos.kugland.neocities-deploy
+```
+
 #### nix-shell
 
 ```console
@@ -179,7 +202,7 @@ $ nix-shell -p '(import (builtins.fetchTarball "https://github.com/kugland/neoci
 environment.systemPackages = [ (import (builtins.fetchGit {
   url = "https://github.com/kugland/neocities-deploy";
   ref = "master";
-  rev = "dee923b2f1f8c927435d96a902b61b89f04d755e";
+  rev = "8f3ae3938bafcef93199e6e472cb1a800464911a"; # v0.2.0
 }) { inherit pkgs; }) ];
 
 # For a single user:
@@ -189,7 +212,7 @@ users.users.<user>.packages = [ ... ];
 home.packages = [ ... ];
 ```
 
-You should, of course, replace `rev` with the latest commit hash.
+Replace `rev` with the commit of the [latest release](https://github.com/kugland/neocities-deploy/releases/latest).
 
 
 #### Nix with flakes
