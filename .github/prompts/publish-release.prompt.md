@@ -18,7 +18,7 @@ To publish a new release of this project, follow these steps:
     3.1. To list the artifacts that the CI should generate, run:
 
     ```console
-    $ yq -r '.jobs.["test-and-build"].strategy.matrix.platform.[].name' < .github/workflows/ci.yml
+    $ yq -r '.jobs.["release-build"].strategy.matrix.platform.[].name' < .github/workflows/ci.yml
     ```
 
     3.2. To check which artifacts are already available in the draft release, run:
