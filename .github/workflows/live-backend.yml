@@ -1,9 +1,11 @@
 name: Live backend
 
 # Runs the CLI and client against a containerized Neocities backend
-# (backend-harness/). Called from ci.yml on every code change at the pinned
-# upstream commit; on schedule (and by default on manual dispatch) it builds
-# upstream master instead, to catch drift before it reaches the pin.
+# (backend-harness/). Called from ci.yml on pull requests and release tags at
+# the pinned upstream commit; on schedule (and by default on manual dispatch)
+# it builds upstream master instead, to catch drift before it reaches the pin.
+# The scheduled runs are on master, so they also keep the Rust cache that PRs
+# restore from fresh.
 
 on:
   workflow_call: {}
@@ -34,6 +36,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+      # After the toolchain: the cache key includes the rustc version.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Resolve upstream master
         if: env.DRIFT == 'true'
         run: |

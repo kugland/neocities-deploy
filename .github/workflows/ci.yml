@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - "master"
-      - "devel"
     tags:
       - "v*.*.*"
   pull_request:
@@ -20,10 +19,19 @@ env:
 permissions:
   contents: read
 
+# What runs when:
+# - Pull requests (with code changes): lint, MSRV, nightly, tests on three
+#   native runners, Nix, live backend.
+# - Pushes to master: the same minus the live backend. The PR already tested
+#   the change; these jobs run to refresh the caches PRs restore from (GitHub
+#   only shares caches from the default branch) and to push Nix to Cachix.
+# - Release tags: everything, plus the release-build matrix, draft release and
+#   crates.io publish.
+
 jobs:
   # Pull requests that only touch files which cannot affect the built binaries
-  # skip the expensive jobs. Pushes and tags always run everything. Anything not
-  # on the allowlist counts as a code change, so new paths fail safe.
+  # skip the expensive jobs. Pushes and tags always count as code changes.
+  # Anything not on the allowlist counts as a code change, so new paths fail safe.
   changes:
     name: "Detect code changes"
     runs-on: ubuntu-latest
@@ -60,7 +68,7 @@ jobs:
   ci-gate:
     name: "CI Gate"
     if: ${{ always() }}
-    needs: [dedupe, changes, lint, msrv, nix-build, test-and-build, live-backend]
+    needs: [changes, lint, msrv, nix-build, test, live-backend, release-build]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -71,35 +79,9 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
           jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null
 
-  # A tagged commit pushed to a branch triggers two runs; keep only the tag run.
-  dedupe:
-    name: "Dedupe branch/tag runs"
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    outputs:
-      skip: ${{ steps.tagged.outputs.skip }}
-    steps:
-      - id: tagged # Branch run: skip if the commit already has a release tag (same shape as the v*.*.* trigger).
-        if: startsWith(github.ref, 'refs/heads/')
-        run: grep -qE "^$GITHUB_SHA\s+refs/tags/v[^/]*\.[^/]*\.[^/]*$" <<< "$(git ls-remote --tags "https://github.com/$GH_REPO")" && echo skip=true >> "$GITHUB_OUTPUT" || true
-      - if: startsWith(github.ref, 'refs/tags/') # Tag run: cancel, then delete, branch runs already underway.
-        continue-on-error: true
-        timeout-minutes: 10
-        run: |
-          for id in $(gh run list -w ci.yml -c "$GITHUB_SHA" -e push --json databaseId,headBranch,status \
-                        -q '.[] | select(.status != "completed" and (.headBranch | IN("master", "devel"))) | .databaseId'); do
-            gh run cancel "$id" || true
-            until [[ "$(gh run view "$id" --json status -q .status)" == completed ]]; do sleep 5; done
-            gh run delete "$id" # Removes the cancelled run's checks from the commit.
-          done
-
   lint:
-    needs: [dedupe, changes]
-    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' && needs.changes.outputs.code == 'true' }}
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     name: "Version / Format / Clippy"
     runs-on: ubuntu-latest
     permissions:
@@ -129,8 +111,8 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --all-features -- --deny warnings
 
   msrv:
-    needs: [dedupe, changes]
-    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' && needs.changes.outputs.code == 'true' }}
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     name: "MSRV"
     runs-on: ubuntu-latest
     permissions:
@@ -151,8 +133,8 @@ jobs:
   # Informational: nightly breakage must not block merges, so ci-gate doesn't
   # wait for this job.
   nightly:
-    needs: [dedupe, changes]
-    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' && needs.changes.outputs.code == 'true' }}
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     name: "x86_64-unknown-linux-gnu / nightly"
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -166,16 +148,38 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --locked --no-fail-fast
 
+  # Native tests on each OS's host target. Cross targets are only built (and
+  # tested under emulation) by release-build, on tags.
+  test:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    name: "Test / ${{ matrix.os }}"
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test --locked --no-fail-fast
+
+  # Not on master pushes: the PR already ran it, and it fills no cache PRs use.
   live-backend:
-    needs: [dedupe, changes]
-    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' && needs.changes.outputs.code == 'true' }}
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true' && !startsWith(github.ref, 'refs/heads/')
     uses: ./.github/workflows/live-backend.yml
     permissions:
       contents: read
 
   nix-build:
-    needs: [dedupe, changes]
-    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' && needs.changes.outputs.code == 'true' }}
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     name: "Nix / ${{ matrix.system }}"
     runs-on: ${{ matrix.os }}
     permissions:
@@ -187,7 +191,9 @@ jobs:
           - system: x86_64-linux
             os: ubuntu-latest
           - system: aarch64-linux
-            os: ubuntu-24.04-arm
+            # GitHub has no -latest label for arm64 Linux. Keep this in step
+            # with the version ubuntu-latest points to.
+            os: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
@@ -205,9 +211,8 @@ jobs:
       - name: Check flake
         run: nix flake check -L
 
-  test-and-build:
-    needs: [dedupe, changes]
-    if: ${{ !cancelled() && needs.dedupe.outputs.skip != 'true' && needs.changes.outputs.code == 'true' }}
+  release-build:
+    if: startsWith(github.ref, 'refs/tags/v')
     name: "${{ matrix.platform.target }}"
     runs-on: ${{ matrix.platform.os }}
     permissions:
@@ -222,7 +227,7 @@ jobs:
             bin: neocities-deploy
             name: neocities-deploy-Linux-x86_64-musl.tar.gz
           - os_name: Linux-aarch64
-            os: ubuntu-24.04-arm
+            os: ubuntu-latest
             target: aarch64-unknown-linux-musl
             bin: neocities-deploy
             name: neocities-deploy-Linux-aarch64-musl.tar.gz
@@ -255,12 +260,12 @@ jobs:
             bin: neocities-deploy.exe
             name: neocities-deploy-Windows-x86_64.zip
           - os_name: macOS-x86_64
-            os: macOS-latest
+            os: macos-latest
             target: x86_64-apple-darwin
             bin: neocities-deploy
             name: neocities-deploy-Darwin-x86_64.tar.gz
           - os_name: macOS-aarch64
-            os: macOS-latest
+            os: macos-latest
             target: aarch64-apple-darwin
             bin: neocities-deploy
             name: neocities-deploy-Darwin-aarch64.tar.gz
@@ -293,8 +298,7 @@ jobs:
           args: "--locked --release"
           strip: true
 
-      - if: startsWith(github.ref, 'refs/tags/v')
-        name: Package as archive
+      - name: Package as archive
         shell: bash
         run: |
           cd target/${{ matrix.platform.target }}/release
@@ -305,8 +309,7 @@ jobs:
           fi
           cd -
 
-      - if: startsWith(github.ref, 'refs/tags/v')
-        name: Upload build artifacts
+      - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neocities-deploy-${{ matrix.platform.os_name }}
@@ -314,7 +317,7 @@ jobs:
           if-no-files-found: error
 
   draft-release:
-    needs: [lint, msrv, test-and-build, live-backend]
+    needs: [lint, msrv, test, release-build, live-backend]
     if: startsWith( github.ref, 'refs/tags/v' )
     name: "Draft Release"
     runs-on: ubuntu-latest
@@ -334,7 +337,7 @@ jobs:
           files: "neocities-deploy-*"
 
   publish-lib:
-    needs: [lint, msrv, test-and-build, live-backend]
+    needs: [lint, msrv, test, release-build, live-backend]
     if: startsWith(github.ref, 'refs/tags/v')
     name: "Publish library to crates.io"
     runs-on: ubuntu-latest
