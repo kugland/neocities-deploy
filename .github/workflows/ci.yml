@@ -237,11 +237,6 @@ jobs:
             bin: neocities-deploy
             name: neocities-deploy-Linux-i686-musl.tar.gz
             skip_tests: true
-          - os_name: Linux-riscv64
-            os: ubuntu-latest
-            target: riscv64gc-unknown-linux-gnu
-            bin: neocities-deploy
-            name: neocities-deploy-Linux-riscv64gc-gnu.tar.gz
           - os_name: Windows-aarch64
             os: windows-latest
             target: aarch64-pc-windows-msvc
